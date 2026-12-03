@@ -1,17 +1,23 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import NodeEarthGlobe from '@/components/NodeEarthGlobe.vue'
 import { Toaster } from '@/components/ui/sonner'
+import { registerShellSwapHooks } from '@/composables/useAppearanceController'
 import { useMotionPreference } from '@/composables/useMotionPreference'
 import { useAppStore } from '@/stores/app'
 import { useNodesStore } from '@/stores/nodes'
 import { destroyInitManager, initApp } from '@/utils/init'
+import AppearancePopover from './components/AppearancePopover.vue'
 import Background from './components/Background.vue'
 import Footer from './components/Footer.vue'
 import Header from './components/Header.vue'
 import LoadingCover from './components/LoadingCover.vue'
 import Provider from './components/Provider.vue'
+import VisitorInfoCard from './components/VisitorInfoCard.vue'
+
+const EditorialHeader = defineAsyncComponent(() => import('@/shells/editorial/EditorialHeader.vue'))
+const EditorialFooter = defineAsyncComponent(() => import('@/shells/editorial/EditorialFooter.vue'))
 
 const appStore = useAppStore()
 const nodesStore = useNodesStore()
@@ -148,6 +154,10 @@ function nextFrame(): Promise<void> {
   })
 }
 
+const globeTargetSelector = computed(() =>
+  appStore.isEditorial ? '#lnl-globe-editorial-slot' : '#lnl-globe-dashboard-slot',
+)
+
 type DashboardPulseOrigin = 'landing' | 'route'
 const dashboardPulseId = ref(0)
 const dashboardPulseOrigin = ref<DashboardPulseOrigin>('landing')
@@ -166,7 +176,7 @@ async function requestDashboardPulse(preferredOrigin: DashboardPulseOrigin) {
       if (componentUnmounting)
         return
       await nextTick()
-      const slot = document.querySelector<HTMLElement>('#lnl-globe-dashboard-slot')
+      const slot = document.querySelector<HTMLElement>(globeTargetSelector.value)
       const canvas = slot?.querySelector<HTMLCanvasElement>('canvas')
       if (slot && canvas && slot.getBoundingClientRect().width > 0) {
         // Let COBE paint once at the dashboard geometry before the compositor-only
@@ -194,16 +204,50 @@ async function requestDashboardPulse(preferredOrigin: DashboardPulseOrigin) {
 // ---------------------------------------------------------------------------
 type GlobePhase = 'intro-stage' | 'flight' | 'slot' | 'none'
 const globePhase = ref<GlobePhase>('none')
+const shellGlobeParked = ref(false)
 const globeTeleportTarget = computed(() => {
   switch (globePhase.value) {
     case 'intro-stage':
     case 'flight':
       return '#lnl-globe-flight-shell'
     default:
-      return '#lnl-globe-dashboard-slot'
+      return shellGlobeParked.value ? '#lnl-globe-parking' : globeTargetSelector.value
   }
 })
 const globeVariant = computed(() => globePhase.value === 'slot' ? 'dashboard' : 'intro')
+
+async function unparkGlobeToConnectedSlot(): Promise<void> {
+  if (!shellGlobeParked.value)
+    return
+  if (!isEarthMode())
+    return
+  const deadline = performance.now() + 1200
+  while (performance.now() < deadline) {
+    if (componentUnmounting)
+      return
+    await nextTick()
+    const nextSlot = document.querySelector(globeTargetSelector.value)
+    if (nextSlot && nextSlot.isConnected) {
+      shellGlobeParked.value = false
+      await nextTick()
+      void requestDashboardPulse('route')
+      return
+    }
+    await wait(16)
+  }
+}
+
+const unregisterShellSwapHooks = registerShellSwapHooks({
+  async onBeforeSwap() {
+    if (globePhase.value === 'slot') {
+      shellGlobeParked.value = true
+      await nextTick()
+    }
+  },
+  async onAfterSwap() {
+    await unparkGlobeToConnectedSlot()
+  },
+})
 
 interface FlightRect {
   top: number
@@ -226,7 +270,7 @@ function toFlightRect(rect: DOMRect): FlightRect {
 
 function measureGlobeRects(): { source: FlightRect, target: FlightRect } | null {
   const sourceEl = document.querySelector('.lnl-intro-globe')
-  const targetEl = document.querySelector('#lnl-globe-dashboard-slot')
+  const targetEl = document.querySelector(globeTargetSelector.value)
   if (!sourceEl || !targetEl)
     return null
   const source = sourceEl.getBoundingClientRect()
@@ -331,7 +375,7 @@ function handleHandoffResize() {
     }
     if (globePhase.value !== 'flight' || !flightSourceRect)
       return
-    const targetEl = document.querySelector('#lnl-globe-dashboard-slot')
+    const targetEl = document.querySelector(globeTargetSelector.value)
     if (!targetEl)
       return
     const rect = targetEl.getBoundingClientRect()
@@ -378,11 +422,12 @@ async function prepareInitialShell() {
     return
 
   // A fresh managed setting always wins. If the public-settings request misses
-  // the bounded launch window, the last successful value prevents an installed
-  // PWA launch from randomly losing the enabled intro. Late settings only update
-  // the next launch and never overlay an already-visible dashboard.
+  // the bounded launch window, the last successful cached value prevents cold
+  // or slow connections (in both browser and installed PWA launches) from
+  // randomly skipping the enabled intro. Late settings only update subsequent
+  // launches and never overlay an already-visible dashboard.
   const introEnabled = managedIntroSetting.value
-    ?? (installedApp ? readCachedIntroSetting() : undefined)
+    ?? readCachedIntroSetting()
     ?? false
   const playIntro = introSessionEligible && introEnabled && !motionReduced.value
   appShellMounted.value = true
@@ -408,13 +453,23 @@ function ensureInitialShell() {
   return initialShellPromise
 }
 
+function handleReplayIntroRequest() {
+  void replayIntro()
+}
+
 onMounted(async () => {
+  window.addEventListener('komari-observatory:replay-intro', handleReplayIntroRequest)
   try {
-    // 首页视觉块只做后台预取，不再阻塞首访封面出现。
+    // 首页视觉块只做后台预取，不再阻塞首访封面出现；双壳层组件同步预热，
+    // 确保 Warm Paper Editorial 模式下开场交接目标槽位及时就绪。
     void Promise.allSettled([
       import('@/views/HomeView.vue'),
       import('@/components/NodeCard.vue'),
       import('@/components/NodeGeneralCards.vue'),
+      import('@/shells/editorial/EditorialHomeView.vue'),
+      import('@/shells/editorial/EditorialHeader.vue'),
+      import('@/shells/editorial/EditorialFooter.vue'),
+      import('@/shells/editorial/EditorialNodeCard.vue'),
     ])
     const initialization = initApp(ensureInitialShell).catch(async (error) => {
       console.error('[App] Initialization failed:', error)
@@ -562,6 +617,35 @@ function handleIntroAfterLeave() {
   scheduleDashboardReveal()
 }
 
+async function replayIntro() {
+  if (componentUnmounting || introWillPlay.value || motionReduced.value || introFinalizeTimer !== null)
+    return
+  if (introRevealTimer !== null) {
+    window.clearTimeout(introRevealTimer)
+    introRevealTimer = null
+  }
+  if (ambientStartTimer !== null) {
+    window.clearTimeout(ambientStartTimer)
+    ambientStartTimer = null
+  }
+  introRevealActive.value = false
+  introHandoffReady.value = false
+  shellGlobeParked.value = false
+  introPhase.value = 'cover'
+  appStore.introActive = true
+  launchStartedAt = performance.now()
+  await nextTick()
+  if (componentUnmounting || introPhase.value !== 'cover')
+    return
+  const stageMounted = await mountIntroGlobeStage()
+  if (!stageMounted && globePhase.value === 'intro-stage')
+    globePhase.value = 'none'
+  await wait(Math.max(0, INTRO_VISUAL_DURATION_MS - (performance.now() - launchStartedAt)))
+  if (componentUnmounting || introPhase.value !== 'cover')
+    return
+  await finishIntro()
+}
+
 // 非首访 / 减少动态 / intro 回退后的路由返回：无飞行过程，地球引擎直接在
 // dashboard 槽位挂载。槽位随 HomeView 渲染，慢服务器上按 rAF 轮询等待。
 watch([appShellMounted, globePhase], async ([shell, phase]) => {
@@ -572,7 +656,7 @@ watch([appShellMounted, globePhase], async ([shell, phase]) => {
   while (globePhase.value === 'none' && performance.now() < deadline) {
     if (componentUnmounting)
       return
-    if (document.querySelector('#lnl-globe-dashboard-slot')) {
+    if (document.querySelector(globeTargetSelector.value)) {
       globePhase.value = 'slot'
       void requestDashboardPulse('landing')
       return
@@ -582,8 +666,13 @@ watch([appShellMounted, globePhase], async ([shell, phase]) => {
 }, { immediate: true, flush: 'post' })
 
 watch(() => route.name, (nextRoute, previousRoute) => {
-  if (nextRoute === 'home' && previousRoute && previousRoute !== 'home')
-    void requestDashboardPulse('route')
+  if (nextRoute !== 'home' || !previousRoute || previousRoute === 'home')
+    return
+  if (shellGlobeParked.value && isEarthMode()) {
+    void unparkGlobeToConnectedSlot()
+    return
+  }
+  void requestDashboardPulse('route')
 })
 
 watch(motionReduced, (reduced) => {
@@ -596,6 +685,7 @@ watch(motionReduced, (reduced) => {
 })
 
 onUnmounted(() => {
+  unregisterShellSwapHooks()
   componentUnmounting = true
   pendingFrameResolvers.forEach((resolve, frame) => {
     window.cancelAnimationFrame(frame)
@@ -609,6 +699,7 @@ onUnmounted(() => {
   pendingWaitResolvers.clear()
   appStore.introActive = false
   stopHandoffResizeWatch()
+  window.removeEventListener('komari-observatory:replay-intro', handleReplayIntroRequest)
   window.removeEventListener('transitionend', handleHandoffTransitionEnd)
   if (introFinalizeTimer !== null)
     window.clearTimeout(introFinalizeTimer)
@@ -622,12 +713,17 @@ onUnmounted(() => {
 
 <template>
   <Provider>
-    <Background v-if="appShellMounted" :paused="!ambientAnimationReady" />
+    <Background v-if="appShellMounted && !appStore.isEditorial" :paused="!ambientAnimationReady" />
     <LoadingCover
       v-if="showLaunch"
       :class="introLeaving ? 'lnl-intro-exit-leave-active lnl-intro-exit-leave-to' : ''"
       :handoff-ready="introHandoffReady"
       @skip="finishIntro"
+    />
+    <div
+      id="lnl-globe-parking"
+      class="sr-only pointer-events-none fixed left-0 top-0 h-0 w-0 overflow-hidden opacity-0"
+      aria-hidden="true"
     />
     <!-- The one COBE engine stays in a persistent fixed stage from the
          intro's first frame through landing. Teleport moves the identical
@@ -635,9 +731,9 @@ onUnmounted(() => {
     <Teleport v-if="globePhase !== 'none'" :to="globeTeleportTarget">
       <NodeEarthGlobe
         :variant="globeVariant"
-        :interactive="globePhase === 'slot'"
-        :show-markers="globePhase === 'slot'"
-        :show-status="globePhase === 'slot'"
+        :interactive="globePhase === 'slot' && !shellGlobeParked"
+        :show-markers="globePhase === 'slot' && !shellGlobeParked"
+        :show-status="globePhase === 'slot' && !shellGlobeParked"
         :motion="globePhase === 'slot' ? undefined : 'auto'"
         :intro-releasing="introLeaving && globePhase !== 'slot'"
         :handoff-active="globePhase === 'intro-stage' || globePhase === 'flight'"
@@ -655,9 +751,16 @@ onUnmounted(() => {
       :style="flightShellStyle"
       aria-hidden="true"
     />
-    <Header v-if="appShellMounted" :class="{ 'lnl-reveal-header': introRevealActive, 'lnl-header-staged': !introComplete }" />
+    <EditorialHeader v-if="appShellMounted && appStore.isEditorial" :class="{ 'lnl-reveal-header': introRevealActive, 'lnl-header-staged': !introComplete }" />
+    <Header v-else-if="appShellMounted" :class="{ 'lnl-reveal-header': introRevealActive, 'lnl-header-staged': !introComplete }" />
     <main v-if="appShellMounted" class="flex-1">
-      <div class="lnl-shell max-w-[1680px] mx-auto" :class="{ 'lnl-intro-reveal': introRevealActive, 'lnl-intro-staged': !introComplete }">
+      <div
+        class="lnl-shell mx-auto"
+        :class="[
+          appStore.isEditorial ? 'ed-shell max-w-[1520px]' : 'max-w-[1680px]',
+          { 'lnl-intro-reveal': introRevealActive, 'lnl-intro-staged': !introComplete },
+        ]"
+      >
         <RouterView v-slot="{ Component }">
           <Transition v-bind="pageTransitionProps">
             <KeepAlive :include="['HomeView']">
@@ -667,7 +770,14 @@ onUnmounted(() => {
         </RouterView>
       </div>
     </main>
-    <Footer v-if="appShellMounted && footerReady" :intro-complete="introComplete" :present-visitor="true" />
+    <VisitorInfoCard
+      v-if="appShellMounted && footerReady && appStore.visitorInfoCardEnabled"
+      :intro-complete="introComplete"
+      :present-on-ready="true"
+    />
+    <EditorialFooter v-if="appShellMounted && footerReady && appStore.isEditorial" />
+    <Footer v-else-if="appShellMounted && footerReady" />
+    <AppearancePopover v-if="appShellMounted" />
     <Toaster rich-colors close-button position="top-center" />
   </Provider>
 </template>

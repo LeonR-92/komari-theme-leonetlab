@@ -301,21 +301,39 @@ export function formatDateTime(timestamp: string | Date | null | undefined, form
 }
 
 /**
- * 格式化 Komari 1.6.2+ 流量周期标签（服务端账本配置）
+ * 格式化 Komari 1.6.2+ 流量周期标签（服务端账本配置 + 运行期周期区间/校准状态）
  */
-export function formatTrafficCycleLabel(mode?: string, resetDay?: number): string | null {
-  if (!mode || mode === 'agent')
-    return null
+export function formatTrafficCycleLabel(
+  mode?: string,
+  resetDay?: number,
+  cycleStart?: string | null,
+  cycleEnd?: string | null,
+  calibrated?: boolean,
+): string | null {
+  let base: string | null = null
   if (mode === 'monthly') {
-    if (typeof resetDay === 'number' && Number.isInteger(resetDay) && resetDay >= 1 && resetDay <= 31)
-      return `月度周期 · 每月 ${resetDay} 日重置`
-    return '月度周期'
+    base = typeof resetDay === 'number' && Number.isInteger(resetDay) && resetDay >= 1 && resetDay <= 31
+      ? `月度周期 · 每月 ${resetDay} 日重置`
+      : '月度周期'
   }
-  if (mode === 'fixed_days')
-    return '固定天数周期'
-  if (mode === 'manual')
-    return '手动结算周期'
-  return null
+  else if (mode === 'fixed_days') {
+    base = '固定天数周期'
+  }
+  else if (mode === 'manual') {
+    base = '手动结算周期'
+  }
+  else if (calibrated) {
+    base = '流量账本'
+  }
+  else {
+    return null
+  }
+
+  const startText = formatDateTime(cycleStart, 'MM/DD')
+  const endText = formatDateTime(cycleEnd, 'MM/DD')
+  const windowText = startText !== '-' && endText !== '-' ? `（${startText}–${endText}）` : ''
+  const calibratedText = calibrated ? ' · 已校准' : ''
+  return `${base}${windowText}${calibratedText}`
 }
 
 /**

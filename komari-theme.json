@@ -1,8 +1,8 @@
 {
   "name": "Komari Observatory",
   "short": "LeoNetLab",
-  "description": "A responsive observatory theme for Komari with an interactive COBE globe, live GPU and traffic ledger telemetry, adaptive Ping analytics, and eight light/dark palettes",
-  "version": "1.6.2",
+  "description": "A dual-shell responsive observatory theme for Komari featuring Observatory & Warm Paper Editorial UIs, Google Sans Flex typography, an interactive COBE globe, live GPU and traffic ledger telemetry, adaptive Ping analytics, and site-owned PWA identity",
+  "version": "1.7.0",
   "author": "LeoNetLab",
   "url": "https://github.com/LeonR-92/komari-theme-leonetlab",
   "preview": "preview.png",
@@ -28,6 +28,7 @@
       { "key": "rpcTransportMode", "name": { "zh-CN": "实时连接模式", "en": "Realtime transport" }, "type": "select", "default": "websocket", "options": "websocket,http", "help": { "zh-CN": "默认使用 WebSocket；受限网络可切换为 HTTP 轮询。", "en": "Use HTTP polling when WebSocket is unavailable." } },
       { "key": "defaultViewMode", "name": { "zh-CN": "默认节点视图", "en": "Default node view" }, "type": "select", "default": "card", "options": "card,list" },
       { "name": { "zh-CN": "首页显示", "en": "Home display" }, "type": "title" },
+      { "key": "defaultUiStyle", "name": { "zh-CN": "默认界面风格", "en": "Default UI style" }, "type": "select", "default": "observatory", "options": "observatory,editorial", "help": { "zh-CN": "选择访客默认看到的界面风格：observatory 为观测台，editorial 为暖纸志；访客可在外观面板中自由切换。", "en": "Choose the default UI shell: observatory or editorial (warm paper); visitors can switch freely in the appearance panel." } },
       { "key": "defaultThemeMode", "name": { "zh-CN": "默认明暗模式", "en": "Default color mode" }, "type": "select", "default": "system", "options": "system,light,dark", "help": { "zh-CN": "控制尚未手动切换过模式的访客。system 为北京时间自动：07:00–18:59 浅色，其余时段深色；访客点击页头切换后保留个人选择。", "en": "Controls visitors who have not manually changed mode. System uses Beijing time: light from 07:00 to 18:59 and dark otherwise; a header toggle keeps that visitor's choice." } },
       { "key": "defaultColorPalette", "name": { "zh-CN": "默认主题配色", "en": "Default color palette" }, "type": "select", "default": "emerald", "options": "emerald,aurora,cobalt,amber,violet,crimson,glacier,graphite", "help": { "zh-CN": "访客可在页头外观面板中覆盖该默认值，并可随时恢复站点设置。", "en": "Visitors can override this default from the appearance panel and restore the site setting at any time." } },
       { "key": "defaultCursorStyle", "name": { "zh-CN": "默认鼠标样式", "en": "Default cursor style" }, "type": "select", "default": "halo", "options": "halo,native", "help": { "zh-CN": "光环样式仅在精细鼠标指针且未启用减少动态效果时运行；触摸设备始终使用系统行为。", "en": "The halo runs only with a fine mouse pointer and without reduced motion; touch devices always retain native behavior." } },

@@ -1,0 +1,160 @@
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { useAppStore } from '@/stores/app'
+import { getSharedApi } from '@/utils/api'
+
+const appStore = useAppStore()
+const buildVersion = __BUILD_VERSION__
+const versionInfo = ref<{ version: string, hash: string }>({ version: '', hash: '' })
+let unmounted = false
+
+onMounted(async () => {
+  try {
+    const info = await getSharedApi().getVersion()
+    if (!unmounted && info && typeof info.version === 'string') {
+      versionInfo.value = {
+        version: info.version,
+        hash: typeof info.hash === 'string' ? info.hash : '',
+      }
+    }
+  }
+  catch {
+    // Version lookup is optional; colophon keeps rendering.
+  }
+})
+
+onBeforeUnmount(() => {
+  unmounted = true
+})
+</script>
+
+<template>
+  <footer class="ed-footer" :class="{ 'has-visitor': appStore.visitorInfoCardEnabled }">
+    <div class="ed-footer-inner mx-auto max-w-[1520px]">
+      <div class="ed-footer-main">
+        <span v-if="appStore.brandFooterEyebrow" class="ed-footer-eyebrow">{{ appStore.brandFooterEyebrow }}</span>
+        <span class="ed-footer-brand ed-serif">{{ appStore.brandName }}</span>
+        <span class="ed-footer-copy">
+          Powered by Komari Monitor.
+          <template v-if="versionInfo.version">
+            Komari {{ versionInfo.version }}<template v-if="versionInfo.hash"> ({{ versionInfo.hash.slice(0, 7) }})</template>
+          </template>
+        </span>
+      </div>
+
+      <div class="ed-footer-meta">
+        <span>Theme v{{ buildVersion }} · Editorial Shell</span>
+        <a
+          href="https://github.com/LeonR-92/komari-theme-leonetlab"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="ed-footer-link"
+        >
+          GitHub
+        </a>
+        <a
+          v-if="appStore.icpEnabled && appStore.icpNumber"
+          :href="appStore.icpUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="ed-footer-link"
+        >
+          {{ appStore.icpNumber }}
+        </a>
+        <a
+          v-if="appStore.policeEnabled && appStore.policeNumber && appStore.policeUrl"
+          :href="appStore.policeUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="ed-footer-link"
+        >
+          {{ appStore.policeNumber }}
+        </a>
+        <span
+          v-else-if="appStore.policeEnabled && appStore.policeNumber"
+          class="ed-footer-copy"
+        >
+          {{ appStore.policeNumber }}
+        </span>
+      </div>
+    </div>
+  </footer>
+</template>
+
+<style scoped>
+.ed-footer {
+  margin-top: 40px;
+  border-top: 1px solid var(--ed-line);
+  background: var(--ed-surface-soft);
+  color: var(--ed-muted);
+}
+
+.ed-footer.has-visitor {
+  padding-bottom: max(84px, calc(env(safe-area-inset-bottom) + 64px));
+}
+
+.ed-footer-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  padding: 24px clamp(16px, 2.6vw, 36px);
+  font-size: 12.5px;
+}
+
+@media (max-width: 640px) {
+  .ed-footer-inner {
+    padding: 20px 14px;
+  }
+}
+
+.ed-footer-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 12px;
+}
+
+.ed-footer-eyebrow {
+  padding-right: 10px;
+  border-right: 1px solid var(--ed-line-strong);
+  color: var(--ed-accent);
+  font: 600 10.5px/1.2 var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.ed-footer-brand {
+  color: var(--ed-ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ed-footer-copy {
+  color: var(--ed-muted);
+}
+
+.ed-footer-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  font: 500 11.5px/1.3 var(--font-mono);
+}
+
+.ed-footer-link {
+  color: var(--ed-muted);
+  text-decoration: underline;
+  text-decoration-color: var(--ed-line-strong);
+  text-underline-offset: 3px;
+  transition:
+    color 140ms ease,
+    text-decoration-color 140ms ease;
+}
+
+.ed-footer-link:hover {
+  color: var(--ed-accent);
+  text-decoration-color: var(--ed-accent);
+}
+</style>

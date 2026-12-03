@@ -37,7 +37,13 @@ const offlineTime = computed(() => {
   return formatted === '-' ? '暂无上报记录' : formatted
 })
 const expiredDate = computed(() => formatDateTime(props.node.expired_at, 'YYYY-MM-DD'))
-const trafficCycleLabel = computed(() => formatTrafficCycleLabel(props.node.traffic_cycle_mode, props.node.traffic_reset_day))
+const trafficCycleLabel = computed(() => formatTrafficCycleLabel(
+  props.node.traffic_cycle_mode,
+  props.node.traffic_reset_day,
+  props.node.traffic_cycle_start,
+  props.node.traffic_cycle_end,
+  props.node.traffic_calibrated,
+))
 const liveStateLabel = computed(() => {
   if (!props.node.online)
     return '离线'

@@ -248,6 +248,10 @@ export interface NodeStatus {
   net_out: number
   net_total_up: number
   net_total_down: number
+  /** Komari 1.6.2+ runtime Traffic Ledger snapshot window (optional additive fields). */
+  traffic_cycle_start?: string | null
+  traffic_cycle_end?: string | null
+  traffic_calibrated?: boolean
   process: number
   connections: number
   connections_udp: number
@@ -279,6 +283,10 @@ export interface StatusRecord {
   net_out: number
   net_total_up: number
   net_total_down: number
+  /** Komari 1.6.2+ runtime Traffic Ledger snapshot window (optional additive fields). */
+  traffic_cycle_start?: string | null
+  traffic_cycle_end?: string | null
+  traffic_calibrated?: boolean
   process: number
   connections: number
   connections_udp: number

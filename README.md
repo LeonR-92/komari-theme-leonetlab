@@ -6,18 +6,18 @@
   </a>
 </p>
 
-A responsive observatory theme for [Komari](https://github.com/komari-monitor/komari), derived from [Komari Emerald](https://github.com/Tokinx/komari-theme-emerald). It combines live node and Traffic Ledger telemetry, a draggable COBE globe, adaptive multi-day Ping and multi-GPU analytics, card/list views, eight light/dark palettes, and browser-managed PWA installation.
+A dual-shell responsive observatory theme for [Komari](https://github.com/komari-monitor/komari), derived from [Komari Emerald](https://github.com/Tokinx/komari-theme-emerald). Switch live between the **Observatory (`观测台`)** telemetry workspace and the **Warm Paper Editorial (`暖纸志`)** UI—featuring self-hosted **Google Sans Flex** + **JetBrains Mono** typography, a continuous draggable COBE globe, live GPU and Traffic Ledger telemetry, adaptive multi-day Ping charts, dynamic site-owned PWA installation, and cohesive admin handoff transitions.
 
-Version: `1.6.2` · Primary target: Komari `1.6.2`
+Version: `1.7.0` · Primary target: Komari `1.6.2`
 
 ## Features
 
-- Responsive node cards and lists covering CPU, memory, swap, disk, Traffic Ledger reset cycles, uptime, billing, expiry, and Ping quality bars
-- Draggable COBE globe with regional telemetry overlays, optional multi-GPU/process/connection charts, and compact Ping probe cards with bottom packet-loss bars and `丢包` tooltip badges
-- Adaptive long-window (`3 天` / `7 天` / `30 天` or custom retention) Ping and resource timeline cadence resolution that preserves real outages without blank rollup gaps
-- First-visit globe handoff, visitor identity scan, search reordering, circular appearance transitions, and full reduced-motion support (`disablePageAnimation` / `prefers-reduced-motion`)
-- Eight light/dark color palettes (`emerald`, `aurora`, `cobalt`, `amber`, `violet`, `crimson`, `glacier`, `graphite`), selectable native/halo cursor, and persistent monthly/quarterly/yearly billing display
-- Managed branding and display settings, Go zero-time guarding, safe URL sanitization, legacy `Client[]` and modern UUID-keyed node response compatibility, and conflict-free PWA manifest/icon integration
+- **Dual-Shell Architecture (`observatory` ↔ `editorial`)**: Morph live from the appearance popover with View Transition shared elements and zero WebGL canvas teardown, or configure `defaultUiStyle` in Komari managed settings (`48` settings) alongside eight Observatory palettes and three Editorial paper-ink accents (`terracotta`, `sage`, `slate`)
+- **Responsive Node Telemetry**: Cards and lists covering CPU, memory, swap, disk, Traffic Ledger reset cycles, uptime, billing, expiry, and Ping quality bars
+- **Interactive Globe & Analytics**: Draggable COBE globe with regional telemetry overlays, optional multi-GPU/process/connection charts, and compact Ping probe cards with bottom packet-loss bars and `丢包` tooltip badges
+- **Adaptive Long-Window Timelines**: `1h`–`30d` Ping and resource timeline cadence resolution preserving real outages without blank rollup gaps
+- **Cohesive Motion & Accessibility**: First-visit intro handoff & on-demand replay, continuous cross-shell visitor scan, smooth admin console transition, ultrawide container alignment, and full reduced-motion support (`disablePageAnimation` / `prefers-reduced-motion`)
+- **Site-Owned PWA & Compatibility**: Automatic `/favicon.ico` / custom logo manifest & `apple-touch-icon` inheritance, Go zero-time guarding, safe URL sanitization, and legacy `Client[]` through Komari `1.6.2` compatibility
 
 ## Installation
 
@@ -27,7 +27,7 @@ In **Komari → Settings → Theme management**, add this repository:
 https://github.com/LeonR-92/komari-theme-leonetlab
 ```
 
-Komari resolves the latest public GitHub Release automatically. Alternatively, upload `komari-theme-leonetlab-build-v1.6.2.zip` directly, then select **Komari Observatory**.
+Komari resolves the latest public GitHub Release automatically. Alternatively, upload `komari-theme-leonetlab-build-v1.7.0.zip` directly, then select **Komari Observatory**.
 
 ## Configuration and privacy
 
@@ -65,7 +65,7 @@ npm audit --audit-level=high
 npm audit --omit=dev --audit-level=high
 ```
 
-The production build creates `komari-theme-leonetlab-build-v1.6.2.zip` with only the root manifest, root preview, and compiled `dist/` tree. During maintenance, use focused tests for affected behavior rather than repeating every fixture and browser after each edit.
+The production build creates `komari-theme-leonetlab-build-v1.7.0.zip` with only the root manifest, root preview, and compiled `dist/` tree. During maintenance, use focused tests for affected behavior rather than repeating every fixture and browser after each edit.
 
 ## Theme Market
 

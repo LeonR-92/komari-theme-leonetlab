@@ -5,6 +5,7 @@ import { message } from '@/utils/message'
 import App from './App.vue'
 import router from './router'
 
+import './styles/fonts.css'
 import './styles/main.css'
 
 window.$message = message

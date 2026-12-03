@@ -539,3 +539,68 @@ export function cutPeakValues<T extends object>(
 
   return result
 }
+
+const BINARY_STEP_FACTORS = [1, 2, 4, 5, 8, 10, 16, 20, 25, 32, 40, 50, 64, 80, 100, 128, 160, 200, 256, 320, 400, 512, 640, 800, 1024] as const
+
+/**
+ * Compute binary-friendly (base-1024) Y-axis max and interval so byte charts
+ * render clean labels (e.g. `512 MB`, `1 GB`, `5 GB`) rather than `476.8 MB` / `953.7 MB`.
+ */
+export function computeBinaryByteAxis(
+  values: ReadonlyArray<number | null | undefined>,
+  ceilingCap?: number,
+): { max: number, interval: number } | null {
+  let maxVal = 0
+  for (const val of values) {
+    if (typeof val === 'number' && Number.isFinite(val) && val > maxVal)
+      maxVal = val
+  }
+  if (maxVal <= 0)
+    return null
+
+  const targetMax = maxVal * 1.08
+  const rawStep = Math.max(1, targetMax / 5)
+  const unitExponent = Math.max(0, Math.floor(Math.log(rawStep) / Math.log(1024)))
+  const unit = 1024 ** unitExponent
+  const normalized = rawStep / unit
+  const snappedFactor = BINARY_STEP_FACTORS.find(factor => factor >= normalized) ?? 1024
+  const interval = snappedFactor * unit
+  let max = Math.ceil(targetMax / interval) * interval
+  if (typeof ceilingCap === 'number' && Number.isFinite(ceilingCap) && ceilingCap >= maxVal && ceilingCap < max)
+    max = ceilingCap
+
+  return { max, interval }
+}
+
+function padTwoDigits(value: number): string {
+  return value < 10 ? `0${value}` : String(value)
+}
+
+export function formatAxisTimeLabel(time: string, hours: number, crossDay: boolean): string {
+  const date = new Date(time)
+  if (!Number.isFinite(date.getTime()))
+    return ''
+  const month = date.getMonth() + 1
+  const day = date.getDate()
+  if (hours >= 168)
+    return `${month}/${day}`
+  const hh = padTwoDigits(date.getHours())
+  const mm = padTwoDigits(date.getMinutes())
+  if (hours >= 24 || crossDay)
+    return `${month}/${day} ${hh}:${mm}`
+  return `${hh}:${mm}`
+}
+
+export function formatTooltipTimeLabel(time: string, hours: number, crossDay: boolean): string {
+  const date = new Date(time)
+  if (!Number.isFinite(date.getTime()))
+    return ''
+  const month = padTwoDigits(date.getMonth() + 1)
+  const day = padTwoDigits(date.getDate())
+  const hh = padTwoDigits(date.getHours())
+  const mm = padTwoDigits(date.getMinutes())
+  const ss = padTwoDigits(date.getSeconds())
+  if (hours < 24)
+    return crossDay ? `${month}/${day} ${hh}:${mm}:${ss}` : `${hh}:${mm}:${ss}`
+  return `${month}/${day} ${hh}:${mm}`
+}

@@ -1,0 +1,475 @@
+import type { ColorPalette, CursorStyle, EditorialAccent, ThemeMode, UiStyle } from '@/stores/app'
+import { computed, nextTick, ref } from 'vue'
+import { useMotionPreference } from '@/composables/useMotionPreference'
+import { preloadShell } from '@/shells/preload'
+import {
+  EDITORIAL_ACCENT_COLORS,
+  EDITORIAL_THEME_COLORS,
+  PALETTE_ACCENT_COLORS,
+  PALETTE_THEME_COLORS,
+  useAppStore,
+} from '@/stores/app'
+
+export interface ThemeOrigin {
+  x: number
+  y: number
+  radius: number
+}
+
+export interface AppearanceChange {
+  mode?: ThemeMode
+  palette?: ColorPalette
+  uiStyle?: UiStyle
+  editorialAccent?: EditorialAccent
+  cursor?: CursorStyle
+  restore?: boolean
+}
+
+interface AppearanceTarget {
+  mode: ThemeMode
+  palette: ColorPalette
+  uiStyle: UiStyle
+  editorialAccent: EditorialAccent
+  resolvedMode: 'light' | 'dark'
+}
+
+export interface ShellSwapHooks {
+  onBeforeSwap: () => Promise<void> | void
+  onAfterSwap: () => Promise<void> | void
+}
+
+export const THEME_REVEAL_DURATION_MS = 680
+export const FALLBACK_THEME_COMMIT_MS = 610
+export const SHELL_MORPH_DURATION_MS = 540
+export const THEME_TRANSITION_FALLBACK_MS = THEME_REVEAL_DURATION_MS + 220
+export const SHELL_MORPH_FALLBACK_MS = SHELL_MORPH_DURATION_MS + 600
+
+let controllerInitialized = false
+let shellSwapHooks: ShellSwapHooks | null = null
+
+export function registerShellSwapHooks(hooks: ShellSwapHooks): () => void {
+  shellSwapHooks = hooks
+  return () => {
+    if (shellSwapHooks === hooks)
+      shellSwapHooks = null
+  }
+}
+
+const transitionTimers = new Set<number>()
+let themeCommitTimer: number | null = null
+let themeFallbackTimer: number | null = null
+let pendingAppearance: AppearanceChange | null = null
+let queuedAppearance: AppearanceChange | null = null
+let queuedThemeOrigin: ThemeOrigin | null = null
+let activeViewTransition: ViewTransition | null = null
+let transitionRun = 0
+
+const appearancePanelOpen = ref(false)
+const appearanceButton = ref<HTMLElement | null>(null)
+const appearancePanel = ref<HTMLElement | null>(null)
+const requestedAppearance = ref<AppearanceChange | null>(null)
+const themeTransitionActive = ref(false)
+const shellMorphActive = ref(false)
+const themeTransition = ref<{
+  target: 'light' | 'dark'
+  palette: ColorPalette
+  uiStyle: UiStyle
+  color: string
+  accent: string
+  secondary: string
+  phase: 'revealing' | 'settling'
+  run: number
+} | null>(null)
+
+function scheduleTransitionTask(callback: () => void, delay: number): number {
+  const timer = window.setTimeout(() => {
+    transitionTimers.delete(timer)
+    callback()
+  }, delay)
+  transitionTimers.add(timer)
+  return timer
+}
+
+function clearTransitionTimers() {
+  for (const timer of [themeCommitTimer, themeFallbackTimer]) {
+    if (timer !== null) {
+      window.clearTimeout(timer)
+      transitionTimers.delete(timer)
+    }
+  }
+  themeCommitTimer = null
+  themeFallbackTimer = null
+}
+
+function resolveThemeOrigin(element?: Element | null): ThemeOrigin {
+  const rect = element?.getBoundingClientRect()
+  const x = Math.min(window.innerWidth, Math.max(0, rect ? rect.left + rect.width / 2 : window.innerWidth))
+  const y = Math.min(window.innerHeight, Math.max(0, rect ? rect.top + rect.height / 2 : 0))
+  return {
+    x,
+    y,
+    radius: Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y)),
+  }
+}
+
+function writeThemeOrigin(origin: ThemeOrigin) {
+  const root = document.documentElement
+  root.style.setProperty('--theme-x', `${origin.x}px`)
+  root.style.setProperty('--theme-y', `${origin.y}px`)
+  root.style.setProperty('--theme-radius', `${Math.ceil(origin.radius)}px`)
+}
+
+export function useAppearanceController() {
+  const appStore = useAppStore()
+  const { motionReduced } = useMotionPreference()
+
+  const selectedMode = computed(() => requestedAppearance.value?.mode ?? (requestedAppearance.value?.restore ? appStore.defaultThemeMode : appStore.themeMode))
+  const selectedPalette = computed(() => requestedAppearance.value?.palette ?? (requestedAppearance.value?.restore ? appStore.defaultColorPalette : appStore.colorPalette))
+  const selectedUiStyle = computed(() => requestedAppearance.value?.uiStyle ?? (requestedAppearance.value?.restore ? appStore.defaultUiStyle : appStore.uiStyle))
+  const selectedEditorialAccent = computed(() => requestedAppearance.value?.editorialAccent ?? (requestedAppearance.value?.restore ? 'terracotta' : appStore.editorialAccent))
+  const selectedCursor = computed(() => requestedAppearance.value?.cursor ?? (requestedAppearance.value?.restore ? appStore.defaultCursorStyle : appStore.cursorStyle))
+
+  function resolveAppearanceTarget(change: AppearanceChange): AppearanceTarget {
+    const mode = change.mode ?? (change.restore ? appStore.defaultThemeMode : appStore.themeMode)
+    const palette = change.palette ?? (change.restore ? appStore.defaultColorPalette : appStore.colorPalette)
+    const uiStyle = change.uiStyle ?? (change.restore ? appStore.defaultUiStyle : appStore.uiStyle)
+    const editorialAccent = change.editorialAccent ?? (change.restore ? 'terracotta' : appStore.editorialAccent)
+    return {
+      mode,
+      palette,
+      uiStyle,
+      editorialAccent,
+      resolvedMode: appStore.resolveThemeMode(mode),
+    }
+  }
+
+  function commitPendingTheme() {
+    if (!pendingAppearance)
+      return
+    const change = pendingAppearance
+    pendingAppearance = null
+    if (change.restore) {
+      appStore.restoreAppearanceDefaults()
+      return
+    }
+    if (change.mode)
+      appStore.updateThemeMode(change.mode)
+    if (change.palette)
+      appStore.updateColorPalette(change.palette)
+    if (change.uiStyle)
+      appStore.updateUiStyle(change.uiStyle)
+    if (change.editorialAccent)
+      appStore.updateEditorialAccent(change.editorialAccent)
+    if (change.cursor)
+      appStore.updateCursorStyle(change.cursor)
+  }
+
+  function finishThemeTransition(run = transitionRun) {
+    if (run !== transitionRun || (!themeTransitionActive.value && !shellMorphActive.value))
+      return
+    clearTransitionTimers()
+    activeViewTransition = null
+    themeTransitionActive.value = false
+    shellMorphActive.value = false
+    themeTransition.value = null
+    const root = document.documentElement
+    root.classList.remove('lnl-theme-transitioning', 'lnl-shell-morphing')
+    root.style.removeProperty('--theme-x')
+    root.style.removeProperty('--theme-y')
+    root.style.removeProperty('--theme-radius')
+    window.dispatchEvent(new CustomEvent('leonetlab:theme-transition-end'))
+
+    const queuedChange = queuedAppearance
+    const queuedOrigin = queuedThemeOrigin
+    queuedAppearance = null
+    queuedThemeOrigin = null
+    if (queuedChange) {
+      queueMicrotask(() => {
+        void startThemeTransition(queuedChange, queuedOrigin ?? resolveThemeOrigin())
+      })
+    }
+    else {
+      requestedAppearance.value = null
+    }
+  }
+
+  async function settleThemeTransitionImmediately(run = transitionRun) {
+    if (run !== transitionRun)
+      return
+    if (queuedAppearance) {
+      pendingAppearance = queuedAppearance
+      queuedAppearance = null
+      queuedThemeOrigin = null
+    }
+    const switchingShell = pendingAppearance !== null
+      && resolveAppearanceTarget(pendingAppearance).uiStyle !== appStore.uiStyle
+    if (switchingShell && shellSwapHooks)
+      await shellSwapHooks.onBeforeSwap()
+    commitPendingTheme()
+    if (switchingShell && shellSwapHooks) {
+      await nextTick()
+      await nextTick()
+      await shellSwapHooks.onAfterSwap()
+    }
+    activeViewTransition?.skipTransition()
+    finishThemeTransition(run)
+  }
+
+  function beginThemeTransition(origin: ThemeOrigin, isShellMorph: boolean) {
+    transitionRun += 1
+    writeThemeOrigin(origin)
+    themeTransitionActive.value = true
+    shellMorphActive.value = isShellMorph
+    document.documentElement.classList.add(isShellMorph ? 'lnl-shell-morphing' : 'lnl-theme-transitioning')
+    window.dispatchEvent(new CustomEvent('leonetlab:theme-transition-start'))
+  }
+
+  function startFallbackThemeTransition(change: AppearanceChange, target: AppearanceTarget, run: number, isShellMorph: boolean) {
+    pendingAppearance = change
+    const targetAccents = target.uiStyle === 'editorial'
+      ? EDITORIAL_ACCENT_COLORS[target.editorialAccent][target.resolvedMode]
+      : PALETTE_ACCENT_COLORS[target.palette][target.resolvedMode]
+    const targetBg = target.uiStyle === 'editorial'
+      ? EDITORIAL_THEME_COLORS[target.resolvedMode]
+      : PALETTE_THEME_COLORS[target.palette][target.resolvedMode]
+    themeTransition.value = {
+      target: target.resolvedMode,
+      palette: target.palette,
+      uiStyle: target.uiStyle,
+      color: targetBg,
+      accent: targetAccents.primary,
+      secondary: targetAccents.secondary,
+      phase: 'revealing',
+      run,
+    }
+    themeCommitTimer = scheduleTransitionTask(async () => {
+      if (run !== transitionRun)
+        return
+      themeCommitTimer = null
+      if (isShellMorph && shellSwapHooks)
+        await shellSwapHooks.onBeforeSwap()
+      commitPendingTheme()
+      if (isShellMorph && shellSwapHooks) {
+        await nextTick()
+        await nextTick()
+        await shellSwapHooks.onAfterSwap()
+      }
+      if (themeTransition.value)
+        themeTransition.value = { ...themeTransition.value, phase: 'settling' }
+    }, isShellMorph ? 360 : FALLBACK_THEME_COMMIT_MS)
+    themeFallbackTimer = scheduleTransitionTask(() => {
+      if (run !== transitionRun)
+        return
+      themeFallbackTimer = null
+      void settleThemeTransitionImmediately(run)
+    }, isShellMorph ? SHELL_MORPH_FALLBACK_MS : THEME_TRANSITION_FALLBACK_MS)
+  }
+
+  async function startThemeTransition(change: AppearanceChange, origin: ThemeOrigin) {
+    if (themeTransitionActive.value) {
+      queuedAppearance = change
+      queuedThemeOrigin = origin
+      return
+    }
+
+    const target = resolveAppearanceTarget(change)
+    const isShellMorph = target.uiStyle !== appStore.uiStyle
+    const sameVisualState = !isShellMorph
+      && target.resolvedMode === appStore.resolvedThemeMode
+      && (target.uiStyle === 'editorial'
+        ? target.editorialAccent === appStore.editorialAccent
+        : target.palette === appStore.colorPalette)
+
+    if (sameVisualState) {
+      pendingAppearance = change
+      commitPendingTheme()
+      requestedAppearance.value = null
+      return
+    }
+
+    if (isShellMorph) {
+      try {
+        await preloadShell(target.uiStyle)
+      }
+      catch {
+        // Fallback to direct render if preload hiccups; commit still runs safely.
+      }
+    }
+
+    if (motionReduced.value || document.visibilityState === 'hidden') {
+      pendingAppearance = change
+      if (isShellMorph && shellSwapHooks)
+        await shellSwapHooks.onBeforeSwap()
+      commitPendingTheme()
+      if (isShellMorph && shellSwapHooks) {
+        await nextTick()
+        await nextTick()
+        await shellSwapHooks.onAfterSwap()
+      }
+      requestedAppearance.value = null
+      return
+    }
+
+    beginThemeTransition(origin, isShellMorph)
+    const run = transitionRun
+    const transitionDocument = document as Document & {
+      startViewTransition?: Document['startViewTransition']
+    }
+    if (typeof transitionDocument.startViewTransition === 'function') {
+      pendingAppearance = change
+      try {
+        const transition = transitionDocument.startViewTransition(async () => {
+          if (run !== transitionRun || !themeTransitionActive.value)
+            return
+          if (isShellMorph && shellSwapHooks)
+            await shellSwapHooks.onBeforeSwap()
+          commitPendingTheme()
+          await nextTick()
+          await nextTick()
+          if (isShellMorph && shellSwapHooks) {
+            await shellSwapHooks.onAfterSwap()
+            await nextTick()
+          }
+        })
+        activeViewTransition = transition
+        void transition.updateCallbackDone.catch(() => {})
+        void transition.ready.catch(() => {})
+        themeFallbackTimer = scheduleTransitionTask(() => {
+          if (run !== transitionRun)
+            return
+          themeFallbackTimer = null
+          void settleThemeTransitionImmediately(run)
+        }, isShellMorph ? SHELL_MORPH_FALLBACK_MS : THEME_TRANSITION_FALLBACK_MS)
+        void transition.finished.then(
+          () => finishThemeTransition(run),
+          () => void settleThemeTransitionImmediately(run),
+        )
+        return
+      }
+      catch {
+        activeViewTransition = null
+      }
+    }
+
+    startFallbackThemeTransition(change, target, run, isShellMorph)
+  }
+
+  function handleThemeWipeAnimationEnd(event: AnimationEvent) {
+    if (!(event.target instanceof HTMLElement) || event.target !== event.currentTarget || Number(event.target.dataset.themeRun) !== transitionRun)
+      return
+    if (event.animationName === 'lnl-theme-fallback-reveal') {
+      if (themeCommitTimer !== null) {
+        window.clearTimeout(themeCommitTimer)
+        transitionTimers.delete(themeCommitTimer)
+        themeCommitTimer = null
+      }
+      const switchingShell = pendingAppearance !== null
+        && resolveAppearanceTarget(pendingAppearance).uiStyle !== appStore.uiStyle
+      void (async () => {
+        if (switchingShell && shellSwapHooks)
+          await shellSwapHooks.onBeforeSwap()
+        commitPendingTheme()
+        if (switchingShell && shellSwapHooks) {
+          await nextTick()
+          await nextTick()
+          await shellSwapHooks.onAfterSwap()
+        }
+        if (themeTransition.value)
+          themeTransition.value = { ...themeTransition.value, phase: 'settling' }
+      })()
+      return
+    }
+    if (event.animationName === 'lnl-theme-fallback-settle')
+      finishThemeTransition()
+  }
+
+  function requestAppearance(change: AppearanceChange) {
+    const base = requestedAppearance.value?.restore ? {} : requestedAppearance.value
+    const intent: AppearanceChange = change.restore ? { restore: true } : { ...base, ...change }
+    requestedAppearance.value = intent
+    const origin = resolveThemeOrigin(appearanceButton.value)
+    if (themeTransitionActive.value) {
+      queuedAppearance = intent
+      queuedThemeOrigin = origin
+      return
+    }
+    void startThemeTransition(intent, origin)
+  }
+
+  function registerAppearanceButton(element: Element | null) {
+    if (element instanceof HTMLElement)
+      appearanceButton.value = element
+  }
+
+  function closeAppearancePanel(returnFocus = false) {
+    appearancePanelOpen.value = false
+    if (returnFocus)
+      appearanceButton.value?.focus({ preventScroll: true })
+  }
+
+  async function toggleAppearancePanel(originElement?: Element | null) {
+    if (originElement instanceof HTMLElement)
+      appearanceButton.value = originElement
+    appearancePanelOpen.value = !appearancePanelOpen.value
+    if (appearancePanelOpen.value) {
+      await nextTick()
+      if (appearancePanelOpen.value) {
+        const initialFocus = appearancePanel.value?.querySelector<HTMLElement>('button[data-theme-mode][aria-pressed="true"]')
+          ?? appearancePanel.value?.querySelector<HTMLElement>('button[aria-pressed="true"]')
+        initialFocus?.focus({ preventScroll: true })
+      }
+    }
+  }
+
+  function selectCursor(style: CursorStyle) {
+    if (requestedAppearance.value && !requestedAppearance.value.restore)
+      requestedAppearance.value = { ...requestedAppearance.value, cursor: style }
+    if (queuedAppearance && !queuedAppearance.restore)
+      queuedAppearance = { ...queuedAppearance, cursor: style }
+    if (pendingAppearance && !pendingAppearance.restore)
+      pendingAppearance = { ...pendingAppearance, cursor: style }
+    appStore.updateCursorStyle(style)
+  }
+
+  function restoreAppearance() {
+    requestAppearance({ restore: true })
+  }
+
+  function warmTargetShell(style: UiStyle) {
+    void preloadShell(style)
+  }
+
+  function cleanupAppearanceTimers() {
+    transitionTimers.forEach(timer => window.clearTimeout(timer))
+    transitionTimers.clear()
+    void settleThemeTransitionImmediately()
+    controllerInitialized = false
+  }
+
+  if (!controllerInitialized && typeof document !== 'undefined')
+    controllerInitialized = true
+
+  return {
+    appearancePanelOpen,
+    appearanceButton,
+    appearancePanel,
+    themeTransition,
+    themeTransitionActive,
+    shellMorphActive,
+    selectedMode,
+    selectedPalette,
+    selectedUiStyle,
+    selectedEditorialAccent,
+    selectedCursor,
+    requestAppearance,
+    registerAppearanceButton,
+    toggleAppearancePanel,
+    closeAppearancePanel,
+    selectCursor,
+    restoreAppearance,
+    warmTargetShell,
+    handleThemeWipeAnimationEnd,
+    settleThemeTransitionImmediately,
+    cleanupAppearanceTimers,
+  }
+}

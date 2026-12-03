@@ -29,7 +29,7 @@ function New-ScaledPng {
         $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
 
         if ($Maskable) {
-            $graphics.Clear([System.Drawing.ColorTranslator]::FromHtml('#071121'))
+            $graphics.Clear([System.Drawing.ColorTranslator]::FromHtml('#1D1C1A'))
             $logoSize = [int][Math]::Round($Size * 0.56)
             $offset = [int][Math]::Floor(($Size - $logoSize) / 2)
             $graphics.DrawImage($source, $offset, $offset, $logoSize, $logoSize)

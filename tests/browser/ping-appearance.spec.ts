@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
-    sessionStorage.setItem('komari-observatory:intro:1.6.2', 'seen')
+    sessionStorage.setItem('komari-observatory:intro:1.7.0', 'seen')
     localStorage.setItem('appearance', 'light')
     localStorage.setItem('leonetlab:appearance:user-override', '1')
   })

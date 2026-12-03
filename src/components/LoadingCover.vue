@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import BrandMark from '@/components/BrandMark.vue'
 import { useAppStore } from '@/stores/app'
 import { useNodesStore } from '@/stores/nodes'
 
@@ -66,7 +67,7 @@ onUnmounted(() => timers.forEach(timer => window.clearTimeout(timer)))
     class="lnl-intro"
     :class="[
       appStore.isDark ? 'lnl-intro-dark' : 'lnl-intro-light',
-      { 'has-globe-handoff': props.handoffReady },
+      { 'is-editorial': appStore.isEditorial, 'has-globe-handoff': props.handoffReady },
     ]"
     :data-intro-palette="appStore.colorPalette"
     role="status"
@@ -88,7 +89,7 @@ onUnmounted(() => timers.forEach(timer => window.clearTimeout(timer)))
         <div class="lnl-intro-globe-hud" aria-hidden="true">
           <span class="lnl-intro-logo">
             <img v-if="logoVisible" :src="appStore.brandLogoUrl" alt="" @error="handleLogoError">
-            <b v-else>{{ appStore.brandShortName.slice(0, 1).toUpperCase() }}</b>
+            <BrandMark v-else class="size-full" />
           </span>
           <span><i /> LIVE NODE MAP</span>
         </div>
@@ -162,6 +163,58 @@ onUnmounted(() => timers.forEach(timer => window.clearTimeout(timer)))
 
 .lnl-intro-light {
   color-scheme: light;
+}
+
+.lnl-intro.is-editorial {
+  --intro-bg: var(--ed-bg, var(--background));
+  --intro-ink: var(--ed-ink, var(--foreground));
+  --intro-muted: var(--ed-muted, var(--muted-foreground));
+  --intro-accent: var(--ed-accent, var(--lnl-green));
+  --intro-cyan: var(--ed-accent-soft, var(--ed-accent, var(--lnl-cyan)));
+}
+
+.lnl-intro.is-editorial .lnl-intro-grid {
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--ed-line-strong, var(--intro-ink)) 26%, transparent) 1px, transparent 1px),
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--ed-line-strong, var(--intro-ink)) 26%, transparent) 1px,
+      transparent 1px
+    );
+  background-size: 56px 56px;
+}
+
+.lnl-intro.is-editorial .lnl-intro-ocean {
+  display: none;
+}
+
+.lnl-intro.is-editorial .lnl-intro-globe-hud {
+  border-color: var(--ed-line-strong, color-mix(in srgb, var(--intro-ink) 16%, transparent));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ed-surface-raised, var(--intro-bg)) 92%, transparent);
+  box-shadow: 0 12px 32px rgba(20, 20, 19, 0.08);
+}
+
+.lnl-intro.is-editorial.lnl-intro-dark .lnl-intro-globe-hud {
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
+}
+
+.lnl-intro.is-editorial .lnl-intro-copy > strong {
+  font-weight: 600;
+  letter-spacing: -0.028em;
+}
+
+.lnl-intro.is-editorial .lnl-intro-telemetry {
+  border-block-color: var(--ed-line, color-mix(in srgb, var(--intro-ink) 14%, transparent));
+}
+
+.lnl-intro.is-editorial .lnl-intro-telemetry div {
+  border-right-color: var(--ed-line, color-mix(in srgb, var(--intro-ink) 12%, transparent));
+}
+
+.lnl-intro.is-editorial .lnl-intro-skip {
+  border-color: var(--ed-line-strong, color-mix(in srgb, var(--intro-ink) 20%, transparent));
+  background: color-mix(in srgb, var(--ed-surface-raised, var(--intro-bg)) 86%, transparent);
 }
 
 .lnl-intro-grid,

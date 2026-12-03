@@ -11,6 +11,7 @@ const props = defineProps<{
 
 const { motionReduced } = useMotionPreference()
 const VISITOR_PRESENTATION_SESSION_KEY = `komari-observatory:visitor-presentation:${__BUILD_VERSION__}`
+const VISITOR_GEO_CACHE_KEY = 'komari-observatory:visitor-geo:v1'
 
 interface VisitorGeoData {
   ip: string
@@ -18,6 +19,49 @@ interface VisitorGeoData {
   asn: string
   location: string
   countryCode: string
+}
+
+let cachedVisitorGeo: VisitorGeoData | null = null
+
+function readCachedVisitorGeo(): VisitorGeoData | null {
+  if (cachedVisitorGeo)
+    return cachedVisitorGeo
+  try {
+    const raw = sessionStorage.getItem(VISITOR_GEO_CACHE_KEY)
+    if (!raw)
+      return null
+    const parsed = JSON.parse(raw) as Partial<VisitorGeoData>
+    if (
+      typeof parsed.ip === 'string' && parsed.ip
+      && typeof parsed.isp === 'string'
+      && typeof parsed.asn === 'string'
+      && typeof parsed.location === 'string'
+      && typeof parsed.countryCode === 'string'
+    ) {
+      cachedVisitorGeo = {
+        ip: parsed.ip,
+        isp: parsed.isp,
+        asn: parsed.asn,
+        location: parsed.location,
+        countryCode: parsed.countryCode,
+      }
+      return cachedVisitorGeo
+    }
+  }
+  catch {
+    // Session storage can be blocked in hardened privacy contexts.
+  }
+  return null
+}
+
+function writeCachedVisitorGeo(geo: VisitorGeoData): void {
+  cachedVisitorGeo = geo
+  try {
+    sessionStorage.setItem(VISITOR_GEO_CACHE_KEY, JSON.stringify(geo))
+  }
+  catch {
+    // Session storage can be blocked in hardened privacy contexts.
+  }
 }
 
 interface VisitorInfoRow {
@@ -308,7 +352,7 @@ async function fetchJson<T>(url: string, timeoutMs: number): Promise<T> {
 }
 
 async function fetchVisitorGeo(run: number): Promise<VisitorGeoData | null> {
-  visitorGeoDeadline = performance.now() + 4500
+  visitorGeoDeadline = performance.now() + 9000
   const loaders = [
     async (): Promise<VisitorGeoData> => {
       const data = await fetchJson<{
@@ -321,7 +365,7 @@ async function fetchVisitorGeo(run: number): Promise<VisitorGeoData | null> {
         country_code?: string
         region?: string
         city?: string
-      }>('https://api.ip.sb/geoip', 4000)
+      }>('https://api.ip.sb/geoip', 1800)
 
       if (!data.ip) {
         throw new Error('ip.sb unavailable')
@@ -349,7 +393,7 @@ async function fetchVisitorGeo(run: number): Promise<VisitorGeoData | null> {
           org?: string
           asn?: string | number
         }
-      }>('https://ipwho.is/', 4000)
+      }>('https://ipwho.is/', 1800)
 
       if (data.success === false || !data.ip) {
         throw new Error(data.message || 'ipwho.is unavailable')
@@ -387,7 +431,7 @@ async function fetchVisitorGeo(run: number): Promise<VisitorGeoData | null> {
           state?: string
           city?: string
         }
-      }>('https://api.ipapi.is/', 4000)
+      }>('https://api.ipapi.is/', 1800)
 
       if (!data.ip) {
         throw new Error('ipapi.is unavailable')
@@ -415,7 +459,7 @@ async function fetchVisitorGeo(run: number): Promise<VisitorGeoData | null> {
         country_code?: string
         region?: string
         city?: string
-      }>('https://ipapi.co/json/', 4000)
+      }>('https://ipapi.co/json/', 1800)
 
       if (data.error || !data.ip) {
         throw new Error(data.reason || 'ipapi unavailable')
@@ -441,7 +485,7 @@ async function fetchVisitorGeo(run: number): Promise<VisitorGeoData | null> {
           city?: string
           countryCode?: string
         }
-      }>('https://api.vore.top/api/IPdata', 5000)
+      }>('https://api.vore.top/api/IPdata', 1800)
 
       if (data.code !== 0 || !data.data?.ip) {
         throw new Error('vore unavailable')
@@ -484,6 +528,18 @@ onMounted(() => {
   browser.value = client.browser
   visitTime.value = formatVisitTime(new Date())
 
+  const cached = readCachedVisitorGeo()
+  if (cached) {
+    ip.value = cached.ip
+    isp.value = cached.isp
+    asn.value = cached.asn
+    location.value = cached.location
+    countryCode.value = cached.countryCode.toUpperCase()
+    loading.value = false
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return
+  }
+
   void fetchVisitorGeo(run).then((geo) => {
     if (run !== visitorGeoRun)
       return
@@ -493,11 +549,19 @@ onMounted(() => {
       asn.value = '未知'
       return
     }
-    ip.value = geo.ip
-    isp.value = geo.isp
-    asn.value = geo.asn
-    location.value = geo.location
-    countryCode.value = geo.countryCode.toUpperCase()
+    const normalized: VisitorGeoData = {
+      ip: geo.ip,
+      isp: geo.isp,
+      asn: geo.asn,
+      location: geo.location,
+      countryCode: geo.countryCode.toUpperCase(),
+    }
+    writeCachedVisitorGeo(normalized)
+    ip.value = normalized.ip
+    isp.value = normalized.isp
+    asn.value = normalized.asn
+    location.value = normalized.location
+    countryCode.value = normalized.countryCode
   }).finally(() => {
     if (run === visitorGeoRun)
       loading.value = false
@@ -1063,5 +1127,11 @@ onUnmounted(() => {
 .lnl-visitor-row-icon {
   color: var(--lnl-green);
   background: color-mix(in srgb, var(--lnl-green) 11%, transparent);
+}
+
+@media (min-width: 1800px) {
+  .lnl-visitor {
+    left: max(20px, calc((100vw - 1680px) / 2 + 20px));
+  }
 }
 </style>

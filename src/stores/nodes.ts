@@ -65,6 +65,9 @@ export interface NodeData {
   net_out: number
   net_total_up: number
   net_total_down: number
+  traffic_cycle_start?: string | null
+  traffic_cycle_end?: string | null
+  traffic_calibrated?: boolean
   process: number
   connections: number
   connections_udp: number
@@ -95,6 +98,9 @@ interface StatusData {
   net_out: number
   net_total_up: number
   net_total_down: number
+  traffic_cycle_start?: string | null
+  traffic_cycle_end?: string | null
+  traffic_calibrated?: boolean
   process: number
   connections: number
   connections_udp: number
@@ -207,6 +213,9 @@ const useNodesStore = defineStore('nodes', () => {
       net_out: 0,
       net_total_up: 0,
       net_total_down: 0,
+      traffic_cycle_start: undefined,
+      traffic_cycle_end: undefined,
+      traffic_calibrated: undefined,
       process: 0,
       connections: 0,
       connections_udp: 0,
@@ -239,6 +248,9 @@ const useNodesStore = defineStore('nodes', () => {
       net_out: status.net_out,
       net_total_up: status.net_total_up,
       net_total_down: status.net_total_down,
+      traffic_cycle_start: status.traffic_cycle_start,
+      traffic_cycle_end: status.traffic_cycle_end,
+      traffic_calibrated: status.traffic_calibrated,
       process: status.process,
       connections: status.connections,
       connections_udp: status.connections_udp,
@@ -268,6 +280,9 @@ const useNodesStore = defineStore('nodes', () => {
       net_out: status.net_out,
       net_total_up: status.net_total_up,
       net_total_down: status.net_total_down,
+      traffic_cycle_start: status.traffic_cycle_start,
+      traffic_cycle_end: status.traffic_cycle_end,
+      traffic_calibrated: status.traffic_calibrated,
       process: status.process,
       connections: status.connections,
       connections_udp: status.connections_udp,

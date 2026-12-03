@@ -214,7 +214,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="lnl-summary" :class="[wrapperClass, { 'is-motion-reduced': appStore.disablePageAnimation }]">
-    <div v-if="showEarth" id="lnl-globe-dashboard-slot" class="lnl-globe-slot col-span-12 col-start-1 row-start-1 lg:col-span-6 lg:col-start-7" />
+    <div v-if="showEarth" id="lnl-globe-dashboard-slot" data-vt="globe-stage" class="lnl-globe-slot col-span-12 col-start-1 row-start-1 lg:col-span-6 lg:col-start-7" />
     <NodeEarthMaps v-else-if="showMaps" :nodes="globeNodes" class="col-span-12 col-start-1 row-start-1 lg:col-span-6 lg:col-start-7" />
 
     <div class="lnl-summary-metrics" :class="cardGridClass">

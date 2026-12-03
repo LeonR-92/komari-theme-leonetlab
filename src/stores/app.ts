@@ -8,8 +8,12 @@ import { normalizeCurrency } from '@/utils/financeHelper'
 import { useVisibleMinuteClock } from '@/utils/visibleMinuteClock'
 
 export const COLOR_PALETTES = ['emerald', 'aurora', 'cobalt', 'amber', 'violet', 'crimson', 'glacier', 'graphite'] as const
+export const UI_STYLES = ['observatory', 'editorial'] as const
+export const EDITORIAL_ACCENTS = ['terracotta', 'sage', 'slate'] as const
 export type ThemeMode = 'system' | 'light' | 'dark'
 export type ColorPalette = typeof COLOR_PALETTES[number]
+export type UiStyle = typeof UI_STYLES[number]
+export type EditorialAccent = typeof EDITORIAL_ACCENTS[number]
 export type CursorStyle = 'halo' | 'native'
 export type BillingDisplayPeriod = 'monthly' | 'quarterly' | 'yearly'
 export type NodeCardDensity = 'comfortable' | 'compact'
@@ -32,6 +36,10 @@ const THEME_MODE_STORAGE_KEY = 'appearance'
 const THEME_MODE_OVERRIDE_KEY = 'leonetlab:appearance:user-override'
 const COLOR_PALETTE_STORAGE_KEY = 'komari-observatory:palette'
 const COLOR_PALETTE_OVERRIDE_KEY = 'komari-observatory:palette:override'
+const UI_STYLE_STORAGE_KEY = 'komari-observatory:ui-style'
+const UI_STYLE_OVERRIDE_KEY = 'komari-observatory:ui-style:override'
+const EDITORIAL_ACCENT_STORAGE_KEY = 'komari-observatory:editorial-accent'
+const EDITORIAL_ACCENT_OVERRIDE_KEY = 'komari-observatory:editorial-accent:override'
 const CURSOR_STYLE_STORAGE_KEY = 'komari-observatory:cursor-style'
 const CURSOR_STYLE_OVERRIDE_KEY = 'komari-observatory:cursor-style:override'
 const BILLING_PERIOD_STORAGE_KEY = 'komari-observatory:billing-period'
@@ -103,12 +111,40 @@ export const PALETTE_ACCENT_COLORS: Record<ColorPalette, Record<'light' | 'dark'
   },
 }
 
+export const EDITORIAL_THEME_COLORS: Record<'light' | 'dark', string> = {
+  light: '#faf9f5',
+  dark: '#141413',
+}
+
+export const EDITORIAL_ACCENT_COLORS: Record<EditorialAccent, Record<'light' | 'dark', { primary: string, secondary: string }>> = {
+  terracotta: {
+    light: { primary: '#d97757', secondary: '#c15f3c' },
+    dark: { primary: '#e38a6c', secondary: '#c87355' },
+  },
+  sage: {
+    light: { primary: '#6e8b6b', secondary: '#557053' },
+    dark: { primary: '#84a881', secondary: '#6c8e69' },
+  },
+  slate: {
+    light: { primary: '#5c86b4', secondary: '#456d98' },
+    dark: { primary: '#7aa5d4', secondary: '#608bb8' },
+  },
+}
+
 function isValidThemeMode(value: unknown): value is ThemeMode {
   return value === 'system' || value === 'light' || value === 'dark'
 }
 
 function isValidColorPalette(value: unknown): value is ColorPalette {
   return typeof value === 'string' && (COLOR_PALETTES as readonly string[]).includes(value)
+}
+
+function isValidUiStyle(value: unknown): value is UiStyle {
+  return value === 'observatory' || value === 'editorial'
+}
+
+function isValidEditorialAccent(value: unknown): value is EditorialAccent {
+  return typeof value === 'string' && (EDITORIAL_ACCENTS as readonly string[]).includes(value)
 }
 
 function isValidCursorStyle(value: unknown): value is CursorStyle {
@@ -169,6 +205,10 @@ const useAppStore = defineStore('app', () => {
   const hasThemeModeOverride = ref(readStorageFlag(THEME_MODE_OVERRIDE_KEY))
   const storedColorPalette = useStorageAsync<ColorPalette | null>(COLOR_PALETTE_STORAGE_KEY, null, localStorage)
   const hasColorPaletteOverride = ref(readStorageFlag(COLOR_PALETTE_OVERRIDE_KEY))
+  const storedUiStyle = useStorageAsync<UiStyle | null>(UI_STYLE_STORAGE_KEY, null, localStorage)
+  const hasUiStyleOverride = ref(readStorageFlag(UI_STYLE_OVERRIDE_KEY))
+  const storedEditorialAccent = useStorageAsync<EditorialAccent | null>(EDITORIAL_ACCENT_STORAGE_KEY, null, localStorage)
+  const hasEditorialAccentOverride = ref(readStorageFlag(EDITORIAL_ACCENT_OVERRIDE_KEY))
   const storedCursorStyle = useStorageAsync<CursorStyle | null>(CURSOR_STYLE_STORAGE_KEY, null, localStorage)
   const hasCursorStyleOverride = ref(readStorageFlag(CURSOR_STYLE_OVERRIDE_KEY))
   const storedBillingDisplayPeriod = useStorageAsync<BillingDisplayPeriod>(BILLING_PERIOD_STORAGE_KEY, 'monthly', localStorage)
@@ -461,6 +501,11 @@ const useAppStore = defineStore('app', () => {
     return isValidColorPalette(palette) ? palette : 'emerald'
   })
 
+  const defaultUiStyle = computed<UiStyle>(() => {
+    const style = publicSettings.value?.theme_settings?.defaultUiStyle
+    return isValidUiStyle(style) ? style : 'observatory'
+  })
+
   const defaultCursorStyle = computed<CursorStyle>(() => {
     const style = publicSettings.value?.theme_settings?.defaultCursorStyle
     return isValidCursorStyle(style) ? style : 'halo'
@@ -470,6 +515,20 @@ const useAppStore = defineStore('app', () => {
     if (hasColorPaletteOverride.value && isValidColorPalette(storedColorPalette.value))
       return storedColorPalette.value
     return defaultColorPalette.value
+  })
+
+  const uiStyle = computed<UiStyle>(() => {
+    if (hasUiStyleOverride.value && isValidUiStyle(storedUiStyle.value))
+      return storedUiStyle.value
+    return defaultUiStyle.value
+  })
+
+  const isEditorial = computed(() => uiStyle.value === 'editorial')
+
+  const editorialAccent = computed<EditorialAccent>(() => {
+    if (hasEditorialAccentOverride.value && isValidEditorialAccent(storedEditorialAccent.value))
+      return storedEditorialAccent.value
+    return 'terracotta'
   })
 
   const cursorStyle = computed<CursorStyle>(() => {
@@ -490,6 +549,8 @@ const useAppStore = defineStore('app', () => {
     }
     if (settings && !hasColorPaletteOverride.value)
       storedColorPalette.value = defaultColorPalette.value
+    if (settings && !hasUiStyleOverride.value)
+      storedUiStyle.value = defaultUiStyle.value
     if (settings && !hasCursorStyleOverride.value)
       storedCursorStyle.value = defaultCursorStyle.value
   }, { immediate: true })
@@ -552,6 +613,22 @@ const useAppStore = defineStore('app', () => {
     storedColorPalette.value = palette
   }
 
+  function updateUiStyle(style: UiStyle) {
+    if (!isValidUiStyle(style))
+      return
+    hasUiStyleOverride.value = true
+    writeStorageFlag(UI_STYLE_OVERRIDE_KEY, true)
+    storedUiStyle.value = style
+  }
+
+  function updateEditorialAccent(accent: EditorialAccent) {
+    if (!isValidEditorialAccent(accent))
+      return
+    hasEditorialAccentOverride.value = true
+    writeStorageFlag(EDITORIAL_ACCENT_OVERRIDE_KEY, true)
+    storedEditorialAccent.value = accent
+  }
+
   function updateCursorStyle(style: CursorStyle) {
     if (!isValidCursorStyle(style))
       return
@@ -567,12 +644,18 @@ const useAppStore = defineStore('app', () => {
   function restoreAppearanceDefaults() {
     hasThemeModeOverride.value = false
     hasColorPaletteOverride.value = false
+    hasUiStyleOverride.value = false
+    hasEditorialAccentOverride.value = false
     hasCursorStyleOverride.value = false
     writeStorageFlag(THEME_MODE_OVERRIDE_KEY, false)
     writeStorageFlag(COLOR_PALETTE_OVERRIDE_KEY, false)
+    writeStorageFlag(UI_STYLE_OVERRIDE_KEY, false)
+    writeStorageFlag(EDITORIAL_ACCENT_OVERRIDE_KEY, false)
     writeStorageFlag(CURSOR_STYLE_OVERRIDE_KEY, false)
     themeMode.value = defaultThemeMode.value
     storedColorPalette.value = defaultColorPalette.value
+    storedUiStyle.value = defaultUiStyle.value
+    storedEditorialAccent.value = 'terracotta'
     storedCursorStyle.value = defaultCursorStyle.value
     storedViewMode.value = null
   }
@@ -590,6 +673,12 @@ const useAppStore = defineStore('app', () => {
     colorPalette,
     defaultColorPalette,
     hasColorPaletteOverride,
+    uiStyle,
+    defaultUiStyle,
+    hasUiStyleOverride,
+    isEditorial,
+    editorialAccent,
+    hasEditorialAccentOverride,
     cursorStyle,
     defaultCursorStyle,
     hasCursorStyleOverride,
@@ -651,6 +740,8 @@ const useAppStore = defineStore('app', () => {
     homeScrollPosition,
     updateThemeMode,
     updateColorPalette,
+    updateUiStyle,
+    updateEditorialAccent,
     updateCursorStyle,
     updateBillingDisplayPeriod,
     restoreAppearanceDefaults,

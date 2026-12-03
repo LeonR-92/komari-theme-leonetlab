@@ -3,11 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" href="/favicon.ico" />
-    <link rel="apple-touch-icon" sizes="192x192" href="/icons/pwa-192.png" />
+    <link rel="apple-touch-icon" href="/favicon.ico" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>Komari Monitor</title>
     <meta name="description" content="A simple server monitor tool." />
-    <meta name="komari-theme-build" content="1.6.1" />
+    <meta name="komari-theme-build" content="1.7.0" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark light" />
     <meta name="theme-color" content="#04100d" />
@@ -30,6 +30,11 @@
           )
             ? paletteValue
             : 'emerald'
+          const uiStyleValue = readStored('komari-observatory:ui-style', 'observatory')
+          const uiStyle = uiStyleValue === 'editorial' ? 'editorial' : 'observatory'
+          const accentValue = readStored('komari-observatory:editorial-accent', 'terracotta')
+          const editorialAccent = ['terracotta', 'sage', 'slate'].includes(accentValue) ? accentValue : 'terracotta'
+          const editorialColors = { light: '#faf9f5', dark: '#141413' }
           const colors = {
             emerald: { light: '#f4f8f5', dark: '#04100d' },
             aurora: { light: '#edf8f8', dark: '#061013' },
@@ -52,10 +57,17 @@
           const dark = mode === 'dark' || (mode !== 'light' && (beijingHour < 7 || beijingHour >= 19))
           document.documentElement.classList.toggle('dark', dark)
           document.documentElement.dataset.palette = palette
+          document.documentElement.dataset.uiStyle = uiStyle
+          document.documentElement.dataset.editorialAccent = editorialAccent
           document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
           document
             .querySelector('meta[name="theme-color"]')
-            ?.setAttribute('content', colors[palette][dark ? 'dark' : 'light'])
+            ?.setAttribute(
+              'content',
+              uiStyle === 'editorial'
+                ? editorialColors[dark ? 'dark' : 'light']
+                : colors[palette][dark ? 'dark' : 'light'],
+            )
         } catch {}
       })()
     </script>
@@ -131,6 +143,23 @@
           border-top-color: inherit;
         }
       }
+      html[data-ui-style='editorial'] #lnl-boot-fallback {
+        background: #faf9f5;
+        color: #141413;
+        font-family: Georgia, 'Songti SC', 'Noto Serif SC', serif;
+      }
+      html[data-ui-style='editorial'] #lnl-boot-fallback i {
+        border-color: rgba(20, 20, 19, 0.14);
+        border-top-color: #d97757;
+      }
+      html.dark[data-ui-style='editorial'] #lnl-boot-fallback {
+        background: #141413;
+        color: #f4f2ec;
+      }
+      html.dark[data-ui-style='editorial'] #lnl-boot-fallback i {
+        border-color: rgba(244, 242, 236, 0.16);
+        border-top-color: #e38a6c;
+      }
     </style>
   </head>
 
@@ -142,7 +171,7 @@
     </div>
     <script>
       ;(() => {
-        const RECOVERY_KEY = 'komari-observatory:boot-recovery:1.6.2'
+        const RECOVERY_KEY = 'komari-observatory:boot-recovery:1.7.0'
         const RECOVERY_PARAM = '__komari_boot_recovery'
         let mounted = false
         let recovering = false

@@ -1,0 +1,584 @@
+<script setup lang="ts">
+import type { CurrencyCode } from '@/utils/financeHelper'
+import { Icon } from '@iconify/vue'
+import { computed, defineAsyncComponent, onBeforeMount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import DetailChartSkeleton from '@/components/DetailChartSkeleton.vue'
+import { DataTooltip } from '@/components/ui/data-tooltip'
+import { Empty } from '@/components/ui/empty'
+import { useFinanceRates } from '@/composables/useFinanceRates'
+import { useMotionPreference } from '@/composables/useMotionPreference'
+import { useAppStore } from '@/stores/app'
+import { useNodesStore } from '@/stores/nodes'
+import * as financeHelper from '@/utils/financeHelper'
+import {
+  formatBytesPerSecondWithConfig,
+  formatBytesWithConfig,
+  formatDateTime,
+  formatTrafficCycleLabel,
+  formatTrafficCycleShortBadge,
+  formatUptimeWithFormat,
+} from '@/utils/helper'
+import { getOSImage, getOSName } from '@/utils/osImageHelper'
+import { getRegionDisplayName, getRegionFlagUrl } from '@/utils/regionHelper'
+import { getBillingCycleText, getExpireText } from '@/utils/tagHelper'
+
+const LoadChart = defineAsyncComponent({
+  loader: () => import('@/components/LoadChart.vue'),
+  loadingComponent: DetailChartSkeleton,
+  delay: 0,
+})
+const PingChart = defineAsyncComponent({
+  loader: () => import('@/components/PingChart.vue'),
+  loadingComponent: DetailChartSkeleton,
+  delay: 0,
+})
+
+const route = useRoute()
+const router = useRouter()
+const appStore = useAppStore()
+const nodesStore = useNodesStore()
+const { motionReduced } = useMotionPreference()
+const { rates: exchangeRates, ensureFinanceRates } = useFinanceRates()
+const financeBaseCurrency = ref<CurrencyCode>(financeHelper.getStoredFinanceCurrency(appStore.nodeCardCurrency))
+
+watch(() => appStore.nodeCardCurrency, (nextCurrency) => {
+  if (!financeHelper.hasStoredFinanceCurrency())
+    financeBaseCurrency.value = nextCurrency
+})
+
+onBeforeMount(() => {
+  if (window.scrollY !== 0)
+    window.scrollTo({ top: 0, behavior: 'instant' })
+})
+
+onMounted(() => {
+  financeBaseCurrency.value = financeHelper.getStoredFinanceCurrency(appStore.nodeCardCurrency)
+  void ensureFinanceRates()
+})
+
+const formatBytes = (bytes: number) => formatBytesWithConfig(bytes, appStore.byteDecimals)
+const formatBytesPerSecond = (bytes: number) => formatBytesPerSecondWithConfig(bytes, appStore.byteDecimals)
+const formatUptime = (seconds: number) => formatUptimeWithFormat(seconds, 'minute')
+
+const nodeUuid = computed(() => {
+  const id = route.params.id
+  return Array.isArray(id) ? (id[0] ?? '') : (id ?? '')
+})
+const data = computed(() => nodesStore.nodesByUuid.get(nodeUuid.value))
+
+const liveGpuDetails = computed(() => data.value?.gpu_detailed_info ?? [])
+const liveGpuCount = computed(() => data.value?.gpu_count || liveGpuDetails.value.length)
+
+function formatFinanceMetricValue(amountCNY: number, currency: CurrencyCode): string {
+  const targetRate = exchangeRates.value[currency] || 1
+  const formattedValue = financeHelper.formatFinanceAmount(amountCNY * targetRate, currency)
+  return `${formattedValue.symbol}${formattedValue.value} ${formattedValue.currency}`
+}
+
+const nodePriceText = computed(() => {
+  if (!data.value)
+    return '-'
+  const priceCNY = financeHelper.calculateValueCNY(data.value, exchangeRates.value)
+  if (priceCNY <= 0)
+    return formatFinanceMetricValue(0, financeBaseCurrency.value)
+  return `${formatFinanceMetricValue(priceCNY, financeBaseCurrency.value)} / ${getBillingCycleText(data.value.billing_cycle, appStore.lang)}`
+})
+
+const monthlyAverageCostText = computed(() => {
+  if (!data.value)
+    return '-'
+  if (Number(data.value.billing_cycle) <= 0)
+    return '一次性付费'
+  return formatFinanceMetricValue(financeHelper.calculateMonthlyAverageCostCNY(data.value, exchangeRates.value), financeBaseCurrency.value)
+})
+
+const expiredAtText = computed(() => {
+  if (!data.value?.expired_at)
+    return '长期有效'
+  return getExpireText(data.value.expired_at, appStore.lang)
+})
+
+const trafficCycleLabel = computed(() =>
+  formatTrafficCycleLabel(
+    data.value?.traffic_cycle_mode,
+    data.value?.traffic_reset_day,
+    data.value?.traffic_cycle_start,
+    data.value?.traffic_cycle_end,
+    data.value?.traffic_calibrated,
+  ),
+)
+
+const trafficCycleBadge = computed(() =>
+  formatTrafficCycleShortBadge(data.value?.traffic_cycle_mode),
+)
+
+const totalTrafficUsed = computed(() => {
+  if (!data.value)
+    return 0
+  const up = data.value.net_total_up ?? 0
+  const down = data.value.net_total_down ?? 0
+  switch (data.value.traffic_limit_type) {
+    case 'up': return up
+    case 'down': return down
+    case 'min': return Math.min(up, down)
+    case 'max': return Math.max(up, down)
+    default: return up + down
+  }
+})
+
+const trafficSummaryText = computed(() => {
+  if (!data.value)
+    return '-'
+  const used = formatBytes(totalTrafficUsed.value)
+  if (data.value.traffic_limit > 0)
+    return `${used} / ${formatBytes(data.value.traffic_limit)}`
+  return `${used} / 无限制`
+})
+
+const lastReportText = computed(() => {
+  const formatted = formatDateTime(data.value?.time)
+  return formatted === '-' ? '暂无上报记录' : formatted
+})
+</script>
+
+<template>
+  <div class="ed-detail mx-auto max-w-[1520px]" :class="{ 'is-motion-reduced': motionReduced }">
+    <div class="ed-detail-crumb">
+      <button type="button" class="ed-back-btn" @click="router.push('/')">
+        <Icon icon="tabler:arrow-left" :width="15" :height="15" />
+        <span>返回观测总览</span>
+      </button>
+    </div>
+
+    <div v-if="!nodesStore.initialized" class="ed-detail-loading" role="status">
+      正在载入节点详细指标...
+    </div>
+
+    <div v-else-if="!data" class="ed-detail-empty">
+      <Empty description="节点不存在或已被移除">
+        <template #extra>
+          <button type="button" class="ed-empty-btn" @click="router.push('/')">
+            返回首页
+          </button>
+        </template>
+      </Empty>
+    </div>
+
+    <template v-else>
+      <header class="ed-detail-head" data-vt="detail-header">
+        <div class="ed-detail-title-group">
+          <div class="ed-detail-badges">
+            <img
+              v-if="data.region?.trim()"
+              :src="getRegionFlagUrl(data.region)"
+              :alt="getRegionDisplayName(data.region)"
+              class="h-4 w-5 rounded-[2px] object-cover"
+            >
+            <span>{{ getRegionDisplayName(data.region) }}</span>
+            <span class="ed-detail-dot">·</span>
+            <span class="ed-detail-pill" :class="data.online ? 'is-online' : 'is-offline'">
+              <i aria-hidden="true" />
+              {{ data.online ? '在线' : '离线' }}
+            </span>
+          </div>
+          <h1 class="ed-serif">
+            {{ data.name }}
+          </h1>
+          <p v-if="data.public_remark" class="ed-detail-remark">
+            {{ data.public_remark }}
+          </p>
+        </div>
+
+        <div class="ed-detail-uptime">
+          <span>持续运行时间</span>
+          <strong class="ed-serif">{{ formatUptime(data.uptime ?? 0) }}</strong>
+          <small>最近心跳 {{ lastReportText }}</small>
+        </div>
+      </header>
+
+      <!-- Top 4 Editorial Summary Cells -->
+      <section class="ed-spec-strip">
+        <div class="ed-spec-cell">
+          <span>节点费用</span>
+          <strong>{{ nodePriceText }}</strong>
+        </div>
+        <div class="ed-spec-cell">
+          <span>月均折算</span>
+          <strong>{{ monthlyAverageCostText }}</strong>
+        </div>
+        <div class="ed-spec-cell">
+          <span>到期时间</span>
+          <strong>{{ expiredAtText }}</strong>
+        </div>
+        <div class="ed-spec-cell">
+          <span>当前负载</span>
+          <strong>{{ (data.load ?? 0).toFixed(2) }} / {{ (data.load5 ?? 0).toFixed(2) }} / {{ (data.load15 ?? 0).toFixed(2) }}</strong>
+        </div>
+      </section>
+
+      <!-- Detailed Specification Grid -->
+      <section class="ed-spec-panels">
+        <article class="ed-spec-card">
+          <h2>硬件配置</h2>
+          <dl>
+            <div>
+              <dt>CPU</dt>
+              <dd>{{ data.cpu_name || '-' }} ({{ data.cpu_cores }} 核 · {{ data.arch }})</dd>
+            </div>
+            <div>
+              <dt>虚拟化</dt>
+              <dd>{{ data.virtualization || '-' }}</dd>
+            </div>
+            <div>
+              <dt>GPU</dt>
+              <dd class="flex flex-wrap items-center gap-2">
+                <span>{{ data.gpu_name || (liveGpuCount > 0 ? 'GPU 加速器' : '-') }}</span>
+                <DataTooltip
+                  v-if="liveGpuDetails.length > 0"
+                  portal
+                  placement="bottom"
+                  content-class="!rounded-xl p-3 w-[min(20rem,calc(100vw-1rem))]"
+                >
+                  <button type="button" class="ed-gpu-chip" :aria-label="`查看 ${liveGpuCount} 个 GPU 的实时状态`">
+                    {{ liveGpuCount }} GPU · {{ Math.round((data.gpu ?? 0) * 10) / 10 }}%
+                  </button>
+                  <template #content>
+                    <div class="space-y-2 text-xs leading-relaxed">
+                      <div v-for="(device, idx) in liveGpuDetails" :key="`${device.name}-${idx}`" class="flex justify-between gap-3">
+                        <strong>{{ device.name || `GPU ${idx + 1}` }}</strong>
+                        <span>{{ Math.round(device.utilization * 10) / 10 }}% · {{ device.temperature }}°C</span>
+                      </div>
+                    </div>
+                  </template>
+                </DataTooltip>
+              </dd>
+            </div>
+          </dl>
+        </article>
+
+        <article class="ed-spec-card">
+          <h2>系统与网络账本</h2>
+          <dl>
+            <div>
+              <dt>操作系统</dt>
+              <dd class="flex items-center gap-2">
+                <img v-if="data.os" :src="getOSImage(data.os)" :alt="getOSName(data.os)" class="size-4 object-contain">
+                <span>{{ data.os }} ({{ data.kernel_version || '-' }})</span>
+              </dd>
+            </div>
+            <div>
+              <dt>内存 / 磁盘</dt>
+              <dd>{{ formatBytes(data.mem_total) }} RAM · {{ formatBytes(data.disk_total) }} Disk</dd>
+            </div>
+            <div>
+              <dt>总流量与账本</dt>
+              <dd class="flex flex-wrap items-center gap-2">
+                <span>{{ trafficSummaryText }}</span>
+                <span v-if="trafficCycleBadge" class="ed-cycle-pill">{{ trafficCycleBadge }}</span>
+                <small v-if="trafficCycleLabel" class="text-[var(--ed-muted)]">{{ trafficCycleLabel }}</small>
+              </dd>
+            </div>
+            <div>
+              <dt>当前网络速率</dt>
+              <dd>↑ {{ formatBytesPerSecond(data.net_out ?? 0) }} · ↓ {{ formatBytesPerSecond(data.net_in ?? 0) }}</dd>
+            </div>
+          </dl>
+        </article>
+      </section>
+
+      <!-- Charts -->
+      <section class="ed-chart-section" aria-labelledby="ed-resource-history">
+        <header class="ed-section-head">
+          <span>01 / SYSTEM METRICS</span>
+          <h2 id="ed-resource-history" class="ed-serif">
+            资源与系统记录
+          </h2>
+          <p>CPU、内存、磁盘、网络、进程与 GPU 历史趋势</p>
+        </header>
+        <LoadChart :uuid="data.uuid" class="lnl-detail-chart" data-kind="resource" />
+      </section>
+
+      <section class="ed-chart-section" aria-labelledby="ed-network-history">
+        <header class="ed-section-head">
+          <span>02 / PING & PACKET LOSS</span>
+          <h2 id="ed-network-history" class="ed-serif">
+            网络质量记录
+          </h2>
+          <p>探测延迟、抖动趋势与底部丢包刻度</p>
+        </header>
+        <PingChart :uuid="data.uuid" class="lnl-detail-chart" data-kind="ping" />
+      </section>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.ed-detail {
+  display: grid;
+  gap: 24px;
+  padding: 20px clamp(16px, 2.6vw, 36px) 12px;
+}
+
+@media (max-width: 640px) {
+  .ed-detail {
+    gap: 18px;
+    padding: 14px 14px 12px;
+  }
+}
+
+.ed-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border: 1px solid var(--ed-line);
+  border-radius: 999px;
+  background: var(--ed-surface-raised);
+  color: var(--ed-ink);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.ed-back-btn:hover {
+  border-color: var(--ed-accent);
+  color: var(--ed-accent);
+}
+
+.ed-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px 28px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--ed-line);
+}
+
+.ed-detail-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--ed-muted);
+  font-size: 12.5px;
+}
+
+.ed-detail-dot {
+  color: var(--ed-subtle);
+}
+
+.ed-detail-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid var(--ed-line);
+  border-radius: 999px;
+  font-size: 11.5px;
+}
+
+.ed-detail-pill i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.ed-detail-pill.is-online {
+  color: var(--ed-sage);
+}
+
+.ed-detail-pill.is-online i {
+  background: var(--ed-sage);
+}
+
+.ed-detail-pill.is-offline {
+  color: var(--ed-crimson);
+}
+
+.ed-detail-pill.is-offline i {
+  background: var(--ed-crimson);
+}
+
+.ed-detail-title-group h1 {
+  margin: 8px 0 0;
+  font-size: clamp(28px, 3.6vw, 44px);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.12;
+}
+
+.ed-detail-remark {
+  margin: 8px 0 0;
+  color: var(--ed-muted);
+  font-size: 14px;
+}
+
+.ed-detail-uptime {
+  display: grid;
+  justify-items: end;
+  gap: 3px;
+  text-align: right;
+}
+
+@media (max-width: 640px) {
+  .ed-detail-uptime {
+    justify-items: start;
+    text-align: left;
+  }
+}
+
+.ed-detail-uptime span {
+  color: var(--ed-subtle);
+  font-size: 11.5px;
+}
+
+.ed-detail-uptime strong {
+  font-size: 20px;
+  font-weight: 500;
+}
+
+.ed-detail-uptime small {
+  color: var(--ed-muted);
+  font: 400 11px/1.2 var(--font-mono);
+}
+
+.ed-spec-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--ed-line);
+  border-radius: 14px;
+  background: var(--ed-line);
+}
+
+@media (min-width: 900px) {
+  .ed-spec-strip {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.ed-spec-cell {
+  display: grid;
+  gap: 5px;
+  padding: 15px 16px;
+  background: var(--ed-surface-raised);
+}
+
+.ed-spec-cell span {
+  color: var(--ed-subtle);
+  font-size: 11.5px;
+}
+
+.ed-spec-cell strong {
+  font-size: 14.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ed-spec-panels {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+}
+
+@media (min-width: 960px) {
+  .ed-spec-panels {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.ed-spec-card {
+  padding: 20px;
+  border: 1px solid var(--ed-line);
+  border-radius: 14px;
+  background: var(--ed-surface-raised);
+}
+
+.ed-spec-card h2 {
+  margin: 0 0 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--ed-line);
+  color: var(--ed-muted);
+  font: 600 12px/1.2 var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.ed-spec-card dl {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+
+.ed-spec-card dl > div {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: 12px;
+  font-size: 13px;
+}
+
+.ed-spec-card dt {
+  color: var(--ed-subtle);
+}
+
+.ed-spec-card dd {
+  margin: 0;
+  color: var(--ed-ink);
+  word-break: break-word;
+}
+
+.ed-gpu-chip,
+.ed-cycle-pill {
+  padding: 2px 8px;
+  border: 1px solid var(--ed-line-strong);
+  border-radius: 999px;
+  background: var(--ed-surface-soft);
+  color: var(--ed-accent);
+  font: 600 11px/1.3 var(--font-mono);
+}
+
+.ed-chart-section {
+  display: grid;
+  gap: 12px;
+}
+
+.ed-section-head span {
+  color: var(--ed-accent);
+  font: 600 10.5px/1.2 var(--font-mono);
+  letter-spacing: 0.1em;
+}
+
+.ed-section-head h2 {
+  margin: 4px 0 2px;
+  font-size: 24px;
+  font-weight: 500;
+}
+
+.ed-section-head p {
+  margin: 0;
+  color: var(--ed-muted);
+  font-size: 13px;
+}
+
+.ed-detail-loading,
+.ed-detail-empty {
+  padding: 64px 0;
+  text-align: center;
+  color: var(--ed-muted);
+}
+
+.ed-empty-btn {
+  padding: 8px 16px;
+  border: 1px solid var(--ed-line-strong);
+  border-radius: 999px;
+  background: var(--ed-surface-raised);
+  color: var(--ed-ink);
+  cursor: pointer;
+}
+</style>

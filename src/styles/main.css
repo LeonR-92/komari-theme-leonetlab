@@ -1,5 +1,6 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
+@import './editorial.css';
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -42,6 +43,145 @@ html.lnl-theme-transitioning body *::after {
   }
 }
 
+html.lnl-shell-morphing [data-vt='brand-mark'] {
+  view-transition-name: lnl-brand-mark;
+}
+
+html.lnl-shell-morphing [data-vt='brand-title'] {
+  view-transition-name: lnl-brand-title;
+}
+
+html.lnl-shell-morphing [data-vt='appearance-trigger'] {
+  view-transition-name: lnl-appearance-trigger;
+}
+
+html.lnl-shell-morphing [data-vt='globe-stage'] {
+  view-transition-name: lnl-globe-stage;
+}
+
+html.lnl-shell-morphing [data-vt='node-toolbar'] {
+  view-transition-name: lnl-node-toolbar;
+}
+
+html.lnl-shell-morphing [data-vt='detail-header'] {
+  view-transition-name: lnl-detail-header;
+}
+
+html.lnl-shell-morphing [data-vt-card='0'] {
+  view-transition-name: lnl-node-card-0;
+}
+html.lnl-shell-morphing [data-vt-card='1'] {
+  view-transition-name: lnl-node-card-1;
+}
+html.lnl-shell-morphing [data-vt-card='2'] {
+  view-transition-name: lnl-node-card-2;
+}
+html.lnl-shell-morphing [data-vt-card='3'] {
+  view-transition-name: lnl-node-card-3;
+}
+html.lnl-shell-morphing [data-vt-card='4'] {
+  view-transition-name: lnl-node-card-4;
+}
+html.lnl-shell-morphing [data-vt-card='5'] {
+  view-transition-name: lnl-node-card-5;
+}
+
+html.lnl-shell-morphing [data-vt-row='0'] {
+  view-transition-name: lnl-node-row-0;
+}
+html.lnl-shell-morphing [data-vt-row='1'] {
+  view-transition-name: lnl-node-row-1;
+}
+html.lnl-shell-morphing [data-vt-row='2'] {
+  view-transition-name: lnl-node-row-2;
+}
+html.lnl-shell-morphing [data-vt-row='3'] {
+  view-transition-name: lnl-node-row-3;
+}
+html.lnl-shell-morphing [data-vt-row='4'] {
+  view-transition-name: lnl-node-row-4;
+}
+html.lnl-shell-morphing [data-vt-row='5'] {
+  view-transition-name: lnl-node-row-5;
+}
+
+html.lnl-shell-morphing #lnl-appearance-panel {
+  view-transition-name: lnl-appearance-panel;
+}
+
+html.lnl-shell-morphing::view-transition-old(root) {
+  z-index: 1;
+  animation: none;
+}
+
+html.lnl-shell-morphing::view-transition-new(root) {
+  z-index: 2;
+  animation: lnl-theme-reveal 540ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+html.lnl-shell-morphing::view-transition-group(lnl-brand-mark),
+html.lnl-shell-morphing::view-transition-group(lnl-brand-title),
+html.lnl-shell-morphing::view-transition-group(lnl-appearance-trigger),
+html.lnl-shell-morphing::view-transition-group(lnl-globe-stage),
+html.lnl-shell-morphing::view-transition-group(lnl-node-toolbar),
+html.lnl-shell-morphing::view-transition-group(lnl-detail-header),
+html.lnl-shell-morphing::view-transition-group(lnl-appearance-panel),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-0),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-1),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-2),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-3),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-4),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-5),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-0),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-1),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-2),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-3),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-4),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-5) {
+  z-index: 20;
+  animation-duration: 540ms;
+  animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+}
+
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-0),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-0),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-1),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-1),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-2),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-2),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-3),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-3),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-4),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-4),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-5),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-5),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-0),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-0),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-1),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-1),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-2),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-2),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-3),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-3),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-4),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-4),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-5),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-5) {
+  height: 100%;
+  overflow: clip;
+}
+
+html.lnl-shell-morphing::view-transition-group(lnl-appearance-panel) {
+  z-index: 150;
+}
+
+html.lnl-shell-morphing body,
+html.lnl-shell-morphing body *,
+html.lnl-shell-morphing body *::before,
+html.lnl-shell-morphing body *::after {
+  transition: none !important;
+}
+
 :root {
   --background: oklch(0.975 0.004 164);
   --foreground: oklch(0.2 0.014 164);
@@ -76,12 +216,12 @@ html.lnl-theme-transitioning body *::after {
   --chart-5: oklch(0.6 0.12 32);
   --radius: 0.625rem;
   --font-sans:
-    'PingFang SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans SC', 'Microsoft YaHei UI', Helvetica,
-    Arial, sans-serif;
+    'Google Sans Flex Variable', 'Google Sans Flex', 'PingFang SC', 'HarmonyOS Sans SC', 'Noto Sans SC',
+    'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-display:
-    'PingFang SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans SC', 'Microsoft YaHei UI', Helvetica,
-    Arial, sans-serif;
-  --font-mono: 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace;
+    'Google Sans Flex Variable', 'Google Sans Flex', 'PingFang SC', 'HarmonyOS Sans SC', 'Noto Sans SC',
+    'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace;
   --lnl-green: #167a56;
   --lnl-cyan: #4a9eaa;
   --lnl-line: rgba(43, 74, 63, 0.2);
@@ -622,6 +762,8 @@ body {
   font-size: clamp(15px, 14.5px + 0.12vw, 16px);
   line-height: 1.55;
   text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   transition:
     color 0.52s cubic-bezier(0.22, 1, 0.36, 1),
     background-color 0.52s cubic-bezier(0.22, 1, 0.36, 1);
@@ -685,7 +827,16 @@ a {
   max-width: 500px;
   aspect-ratio: 1;
   margin-inline: auto;
+}
+
+#lnl-globe-dashboard-slot {
   translate: 0 -1.5rem;
+}
+
+#lnl-globe-editorial-slot {
+  width: 100%;
+  max-width: none;
+  translate: none;
 }
 
 .lnl-globe-slot > .node-earth-globe {
@@ -695,7 +846,7 @@ a {
 }
 
 @media (min-width: 768px) {
-  .lnl-globe-slot {
+  #lnl-globe-dashboard-slot {
     translate: 0 -3rem;
   }
 }
@@ -709,21 +860,29 @@ a {
 
 .lnl-reveal-header,
 .lnl-intro-reveal .lnl-summary-metrics,
-.lnl-intro-reveal .node-info {
+.lnl-intro-reveal .node-info,
+.lnl-intro-reveal .ed-hero,
+.lnl-intro-reveal .ed-ink-band,
+.lnl-intro-reveal .ed-nodes-section {
   animation: lnl-section-rise 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
   will-change: opacity, transform;
 }
-.lnl-intro-reveal .lnl-summary-metrics {
+.lnl-intro-reveal .lnl-summary-metrics,
+.lnl-intro-reveal .ed-ink-band {
   animation-delay: 100ms;
 }
-.lnl-intro-reveal .node-info {
+.lnl-intro-reveal .node-info,
+.lnl-intro-reveal .ed-nodes-section {
   animation-delay: 190ms;
 }
 
 .lnl-header-staged,
 .lnl-intro-staged .lnl-dashboard-head,
 .lnl-intro-staged .lnl-summary-metrics,
-.lnl-intro-staged .node-info {
+.lnl-intro-staged .node-info,
+.lnl-intro-staged .ed-hero,
+.lnl-intro-staged .ed-ink-band,
+.lnl-intro-staged .ed-nodes-section {
   opacity: 0;
   transform: translate3d(0, 20px, 0);
   pointer-events: none;
@@ -805,7 +964,8 @@ a {
 }
 .lnl-identity-copy b {
   overflow: hidden;
-  font: 400 19px/1.05 var(--font-display);
+  font: 600 18.5px/1.1 var(--font-display);
+  letter-spacing: -0.018em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -867,8 +1027,8 @@ a {
 }
 .lnl-dashboard-head h1 {
   margin: 0;
-  font: 400 clamp(42px, 5.5vw, 78px)/0.96 var(--font-display);
-  letter-spacing: -0.045em;
+  font: 600 clamp(40px, 5.2vw, 72px)/1.05 var(--font-display);
+  letter-spacing: -0.028em;
 }
 .lnl-dashboard-head p {
   max-width: 680px;
@@ -1145,9 +1305,10 @@ a {
   border-bottom: 1px solid var(--lnl-line);
 }
 .lnl-detail-title {
-  font-family: var(--font-sans);
-  font-size: clamp(18px, 1.25vw, 21px);
-  font-weight: 650;
+  font-family: var(--font-display);
+  font-size: clamp(19px, 1.35vw, 22px);
+  font-weight: 600;
+  letter-spacing: -0.018em;
 }
 .lnl-detail-status {
   min-width: 0 !important;
@@ -1245,8 +1406,9 @@ a {
 }
 .lnl-detail-chart-heading h2 {
   font-family: var(--font-display);
-  font-size: 16px;
-  font-weight: 650;
+  font-size: 16.5px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
 }
 .lnl-detail-chart-heading p {
   margin-top: 3px;
@@ -1279,6 +1441,16 @@ a {
   .lnl-back-top {
     right: max(14px, env(safe-area-inset-right)) !important;
     bottom: max(14px, env(safe-area-inset-bottom)) !important;
+  }
+}
+
+@media (min-width: 1800px) {
+  .lnl-back-top {
+    right: max(20px, calc((100vw - 1680px) / 2 + 20px)) !important;
+  }
+
+  html[data-ui-style='editorial'] .lnl-back-top {
+    right: max(20px, calc((100vw - 1520px) / 2 + 20px)) !important;
   }
 }
 
@@ -1489,6 +1661,130 @@ a {
   box-shadow: 0 3px 10px color-mix(in srgb, var(--lnl-green) 10%, transparent);
 }
 
+.lnl-ping-dialog {
+  transform-origin: 50% 50%;
+  will-change: transform, opacity;
+  border-color: color-mix(in srgb, var(--lnl-green) 24%, var(--border)) !important;
+  box-shadow: 0 0 3rem color-mix(in srgb, var(--lnl-green) 14%, rgb(0 0 0 / 28%)) !important;
+}
+
+.lnl-ping-dialog-head {
+  min-height: 58px;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--lnl-line);
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--lnl-green) 7%, transparent), transparent 48%),
+    color-mix(in srgb, var(--background) 96%, var(--lnl-surface));
+}
+
+.lnl-ping-dialog-index {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--lnl-green) 52%, var(--lnl-line));
+  border-radius: var(--lnl-radius-control);
+  color: var(--lnl-green);
+  font: 600 10px/1 var(--font-mono);
+  letter-spacing: 0.08em;
+}
+
+.lnl-ping-dialog-kicker {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--lnl-green);
+  font: 500 9.5px/1.3 var(--font-mono);
+  letter-spacing: 0.13em;
+}
+
+.lnl-ping-dialog[data-state='open'] {
+  animation: lnl-ping-dialog-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.lnl-ping-dialog[data-state='open'] .lnl-ping-dialog-head {
+  animation: lnl-ping-dialog-head-in 340ms 25ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.lnl-ping-dialog[data-state='closed'] {
+  animation: lnl-ping-dialog-out 220ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.lnl-ping-dialog.is-motion-reduced[data-state='open'],
+.lnl-ping-dialog.is-motion-reduced[data-state='open'] .lnl-ping-dialog-head,
+.lnl-ping-dialog.is-motion-reduced[data-state='closed'] {
+  animation: none;
+}
+
+@keyframes lnl-ping-dialog-in {
+  from {
+    opacity: 0;
+    translate: -50% -50%;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    translate: -50% -50%;
+    transform: scale(1);
+  }
+}
+
+@keyframes lnl-ping-dialog-head-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes lnl-ping-dialog-out {
+  from {
+    opacity: 1;
+    translate: -50% -50%;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    translate: -50% -50%;
+    transform: scale(0.96);
+  }
+}
+
+@media (max-width: 640px) {
+  .lnl-ping-dialog {
+    width: calc(100vw - 12px);
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 12px);
+  }
+
+  .lnl-ping-dialog-head {
+    min-height: 52px;
+    gap: 8px;
+    padding: 7px 52px 7px 10px;
+  }
+
+  .lnl-ping-dialog-index,
+  .lnl-ping-dialog-kicker {
+    display: none;
+  }
+
+  .lnl-ping-dialog-body {
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 68px);
+    overscroll-behavior: contain;
+    padding: 4px;
+  }
+
+  .lnl-ping-dialog > button[aria-label='关闭'] {
+    width: 44px;
+    height: 44px;
+    top: 4px;
+    right: 4px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -1505,10 +1801,16 @@ a {
   .lnl-header-state i {
     animation: none;
   }
+  .lnl-ping-dialog[data-state='open'],
+  .lnl-ping-dialog[data-state='open'] .lnl-ping-dialog-head,
+  .lnl-ping-dialog[data-state='closed'],
   .lnl-reveal-header,
   .lnl-intro-reveal .lnl-dashboard-head,
   .lnl-intro-reveal .lnl-summary-metrics,
   .lnl-intro-reveal .node-info,
+  .lnl-intro-reveal .ed-hero,
+  .lnl-intro-reveal .ed-ink-band,
+  .lnl-intro-reveal .ed-nodes-section,
   .lnl-detail .lnl-detail-hero,
   .lnl-detail .lnl-detail-metrics,
   .lnl-detail .lnl-detail-info-grid,

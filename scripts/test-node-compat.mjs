@@ -27,8 +27,10 @@ import {
 } from '../src/utils/pingMetrics.ts'
 import {
   bridgeShortDisplayGaps,
+  computeBinaryByteAxis,
   cutPeakValues,
   fillMissingTimePoints,
+  formatAxisTimeLabel,
   getAdaptiveHistoryDisplayIntervalSeconds,
   getHistoryDisplayIntervalSeconds,
   getSparsePointSymbolSize,
@@ -363,8 +365,22 @@ assert.equal(getDaysUntilExpired('0001-01-01T00:00:00Z'), null)
 
 // Komari 1.6.2 Traffic Ledger cycle labels & short badges
 assert.equal(formatTrafficCycleLabel('monthly', 15), '月度周期 · 每月 15 日重置')
+assert.equal(
+  formatTrafficCycleLabel('monthly', 1, '2026-12-01T00:00:00Z', '2027-01-01T00:00:00Z', true),
+  '月度周期 · 每月 1 日重置（12/01–01/01） · 已校准',
+)
 assert.equal(formatTrafficCycleLabel('agent'), null)
 assert.equal(formatTrafficCycleShortBadge('fixed_days'), '固定周期')
+
+// Binary-friendly (base-1024) Y-axis calculations prevent decimal byte tick artifacts like 476.8 MB / 953.7 MB.
+const ramAxis = computeBinaryByteAxis([1.9 * 1024 ** 3, 2.0 * 1024 ** 3])
+assert.ok(ramAxis && ramAxis.interval === 512 * 1024 ** 2 && ramAxis.max >= 2.0 * 1024 ** 3)
+const diskAxis = computeBinaryByteAxis([20 * 1024 ** 3])
+assert.ok(diskAxis && diskAxis.interval === 5 * 1024 ** 3 && diskAxis.max === 25 * 1024 ** 3)
+assert.equal(computeBinaryByteAxis([null, 0]), null)
+assert.equal(formatAxisTimeLabel('2026-12-02T08:30:00', 168, true), '12/2')
+assert.equal(formatAxisTimeLabel('2026-12-02T08:30:00', 4, true), '12/2 08:30')
+assert.equal(formatAxisTimeLabel('2026-12-02T08:30:00', 4, false), '08:30')
 
 // 72h (3 days) custom Ping retention with 3 probes staggered by 15s and 20-minute rollups:
 // cadence & merge tolerance must align all 3 probes onto shared buckets without collapsing to blanks.

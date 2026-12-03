@@ -26,6 +26,23 @@ function getCommitHash(): string {
   }
 }
 
+function getBundledFaviconFingerprint(): string {
+  const faviconPath = resolve(__dirname, 'public/favicon.ico')
+  if (!existsSync(faviconPath))
+    return ''
+  const bytes: Uint8Array = fs.readFileSync(faviconPath)
+  let h1 = 0x811C9DC5
+  let h2 = 0x9E3779B9
+  for (let i = 0; i < bytes.length; i++) {
+    const byte = bytes[i]!
+    h1 ^= byte
+    h1 = Math.imul(h1, 0x01000193)
+    h2 ^= byte ^ (i & 0xFF)
+    h2 = Math.imul(h2, 0x85EBCA6B)
+  }
+  return `${bytes.length}:${(h1 >>> 0).toString(16).padStart(8, '0')}:${(h2 >>> 0).toString(16).padStart(8, '0')}`
+}
+
 function shouldIgnoreRollupWarning(warning: { code?: string, id?: string }): boolean {
   return warning.code === 'INVALID_ANNOTATION'
     && warning.id?.includes('/node_modules/@vueuse/core/dist/index.js') === true
@@ -91,6 +108,7 @@ export default defineConfig({
   define: {
     __BUILD_VERSION__: JSON.stringify(themeVersion),
     __BUILD_GIT_HASH__: JSON.stringify(getCommitHash()),
+    __BUNDLED_FAVICON_FINGERPRINT__: JSON.stringify(getBundledFaviconFingerprint()),
   },
   plugins: [
     vue(),

@@ -13,11 +13,18 @@ import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useBackgroundSurface } from '@/composables/useBackgroundSurface'
 import { useMotionPreference } from '@/composables/useMotionPreference'
-import { useAppStore } from '@/stores/app'
+import { EDITORIAL_ACCENT_COLORS, useAppStore } from '@/stores/app'
 import { useNodesStore } from '@/stores/nodes'
 import { isMetricCapabilityUnavailable } from '@/utils/metricCompatibility'
 import { normalizePingLossPercent, resolvePingMergeToleranceMs, resolvePingTimelineCadenceMs } from '@/utils/pingMetrics'
-import { bridgeShortDisplayGaps, cutPeakValues, getSparsePointSymbolSize, isCrossDayRange } from '@/utils/recordHelper'
+import {
+  bridgeShortDisplayGaps,
+  cutPeakValues,
+  formatAxisTimeLabel,
+  formatTooltipTimeLabel,
+  getSparsePointSymbolSize,
+  isCrossDayRange,
+} from '@/utils/recordHelper'
 import { getSharedRpc, RpcError } from '@/utils/rpc'
 import '@/utils/echarts' // 共享 ECharts 配置
 
@@ -50,19 +57,33 @@ const chartAnimationDuration = computed(() => narrowViewport.value ? 360 : 560)
 const rpc = getSharedRpc()
 
 // 图表主题相关颜色
-const chartThemeColors = computed(() => ({
-  text: isDark.value ? 'rgba(255, 255, 255, 0.85)' : 'rgba(0, 0, 0, 0.85)',
-  textSecondary: isDark.value ? 'rgba(255, 255, 255, 0.55)' : 'rgba(0, 0, 0, 0.55)',
-  textTertiary: isDark.value ? 'rgba(255, 255, 255, 0.35)' : 'rgba(0, 0, 0, 0.35)',
-  borderColor: isDark.value ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.06)',
-  splitLineColor: isDark.value ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.06)',
-  tooltipBg: isDark.value ? 'rgba(40, 40, 40, 0.95)' : 'rgba(255, 255, 255, 0.8)',
-  tooltipShadow: isDark.value ? 'rgba(0, 0, 0, 0.4)' : 'rgba(0, 0, 0, 0.06)',
-  crosshairColor: isDark.value ? 'rgba(255, 255, 255, 0.15)' : 'rgba(0, 0, 0, 0.1)',
-}))
+const chartThemeColors = computed(() => {
+  if (appStore.isEditorial) {
+    return {
+      text: isDark.value ? '#f4f2ec' : '#141413',
+      textSecondary: isDark.value ? '#a6a39b' : '#5e5b54',
+      textTertiary: isDark.value ? '#78756d' : '#8c887f',
+      borderColor: isDark.value ? 'rgba(244, 242, 236, 0.14)' : 'rgba(20, 20, 19, 0.1)',
+      splitLineColor: isDark.value ? 'rgba(244, 242, 236, 0.08)' : 'rgba(20, 20, 19, 0.07)',
+      tooltipBg: isDark.value ? 'rgba(28, 27, 25, 0.96)' : 'rgba(250, 249, 245, 0.96)',
+      tooltipShadow: isDark.value ? 'rgba(0, 0, 0, 0.45)' : 'rgba(20, 20, 19, 0.09)',
+      crosshairColor: isDark.value ? 'rgba(244, 242, 236, 0.18)' : 'rgba(20, 20, 19, 0.12)',
+    }
+  }
+  return {
+    text: isDark.value ? 'rgba(255, 255, 255, 0.85)' : 'rgba(0, 0, 0, 0.85)',
+    textSecondary: isDark.value ? 'rgba(255, 255, 255, 0.55)' : 'rgba(0, 0, 0, 0.55)',
+    textTertiary: isDark.value ? 'rgba(255, 255, 255, 0.35)' : 'rgba(0, 0, 0, 0.35)',
+    borderColor: isDark.value ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.06)',
+    splitLineColor: isDark.value ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.06)',
+    tooltipBg: isDark.value ? 'rgba(40, 40, 40, 0.95)' : 'rgba(255, 255, 255, 0.8)',
+    tooltipShadow: isDark.value ? 'rgba(0, 0, 0, 0.4)' : 'rgba(0, 0, 0, 0.06)',
+    crosshairColor: isDark.value ? 'rgba(255, 255, 255, 0.15)' : 'rgba(0, 0, 0, 0.1)',
+  }
+})
 
-// 优化后的图表配色方案（多任务时使用）
-const chartColors = [
+// 优化后的图表配色方案（Observatory 经典色板 vs Editorial 印刷色板）
+const OBSERVATORY_PING_COLORS = [
   '#FF6B6B', // 珊瑚红
   '#4ECDC4', // 青绿色
   '#A78BFA', // 紫罗兰
@@ -72,6 +93,16 @@ const chartColors = [
   '#34D399', // 翠绿色
   '#FB923C', // 橙色
 ]
+
+const chartColors = computed(() => {
+  if (!appStore.isEditorial)
+    return OBSERVATORY_PING_COLORS
+  const mode = isDark.value ? 'dark' : 'light'
+  const lead = EDITORIAL_ACCENT_COLORS[appStore.editorialAccent][mode].primary
+  return mode === 'dark'
+    ? [lead, '#84a881', '#7aa5d4', '#d4a35d', '#c97b93', '#7ca886', '#b8946e', '#94a3b8']
+    : [lead, '#6e8b6b', '#5c86b4', '#b88644', '#b35b77', '#587d63', '#8c694a', '#64748b']
+})
 
 // 从 publicSettings 获取记录保留时间（优先旧字段以严格尊重 0 禁用边界，缺失时回退新版 metric_retention_days）
 const maxPingRecordPreserveTime = computed(() => {
@@ -91,6 +122,9 @@ const presetViews = [
   { label: '6 小时', hours: 6 },
   { label: '12 小时', hours: 12 },
   { label: '1 天', hours: 24 },
+  { label: '3 天', hours: 72 },
+  { label: '7 天', hours: 168 },
+  { label: '30 天', hours: 720 },
 ]
 
 // 可用视图列表
@@ -744,33 +778,28 @@ const chartData = computed(() => {
 
 // ==================== 工具函数 ====================
 
-function formatTime(time: string, showDate: boolean): string {
-  const date = dayjs(time)
-  if (showDate) {
-    return date.format('M/D HH:mm')
-  }
-  return date.format('HH:mm')
+const crossDayRange = computed(() => isCrossDayRange(timelineData.value.map(d => Date.parse(d.time as string))))
+const showDateInAxis = computed(() => selectedHours.value >= 24 || crossDayRange.value)
+
+function formatTime(time: string, showDate: boolean, hours = selectedHours.value): string {
+  return formatAxisTimeLabel(time, hours, showDate)
 }
 
-function formatTimeForTooltip(time: string, hours: number): string {
-  const date = dayjs(time)
-  if (hours < 24) {
-    return date.format('HH:mm:ss')
-  }
-  return date.format('MM/DD HH:mm')
+function formatTimeForTooltip(time: string, hours: number, crossDay = crossDayRange.value): string {
+  return formatTooltipTimeLabel(time, hours, crossDay)
 }
-
-const showDateInAxis = computed(() => selectedHours.value >= 24
-  || isCrossDayRange(timelineData.value.map(d => Date.parse(d.time as string))))
 
 // ==================== 任务选择 ====================
 
 // 获取任务颜色（根据任务在完整列表中的索引）
-const taskColorMap = computed(() => new Map(tasks.value.map((task, index) => [task.id, chartColors[index % chartColors.length]!])))
+const taskColorMap = computed(() => {
+  const palette = chartColors.value
+  return new Map(tasks.value.map((task, index) => [task.id, palette[index % palette.length]!]))
+})
 const taskById = computed(() => new Map(tasks.value.map(task => [task.id, task])))
 
 function getTaskColor(taskId: number): string {
-  return taskColorMap.value.get(taskId) ?? chartColors[0]!
+  return taskColorMap.value.get(taskId) ?? chartColors.value[0]!
 }
 
 const TOOLTIP_ESCAPE_PATTERN = /[&<>"']/g
@@ -784,6 +813,7 @@ const latestValues = computed(() => {
   if (!tasks.value.length)
     return []
 
+  const palette = chartColors.value
   const latestMap = new Map<number, number | null>()
   for (let index = remoteData.value.length - 1; index >= 0; index--) {
     const record = remoteData.value[index]
@@ -793,11 +823,11 @@ const latestValues = computed(() => {
   }
 
   return tasks.value.map((task, idx) => {
-    const safeIdx = Math.max(0, idx % chartColors.length)
+    const safeIdx = Math.max(0, idx % palette.length)
     return {
       ...task,
       latestValue: latestMap.get(task.id) ?? task.latest ?? null,
-      color: chartColors[safeIdx]!,
+      color: palette[safeIdx]!,
     }
   })
 })
@@ -1007,10 +1037,11 @@ const pingChartOption = computed(() => {
   ]
 
   // 颜色映射表（用于 Tooltip）
+  const palette = chartColors.value
   const colorMap = new Map<number, string>()
   tasks.value.forEach((task, idx) => {
-    const safeIdx = Math.max(0, idx % chartColors.length)
-    colorMap.set(task.id, chartColors[safeIdx]!)
+    const safeIdx = Math.max(0, idx % palette.length)
+    colorMap.set(task.id, palette[safeIdx]!)
   })
 
   return {
@@ -1021,43 +1052,48 @@ const pingChartOption = computed(() => {
     animationEasingUpdate: 'cubicOut' as const,
     // 全局颜色设置（用于图例等）
     color: tasks.value.map((_, idx) => {
-      const safeIdx = Math.max(0, idx % chartColors.length)
-      return chartColors[safeIdx]!
+      const safeIdx = Math.max(0, idx % palette.length)
+      return palette[safeIdx]!
     }),
     tooltip: {
       ...baseTooltipConfig.value,
       formatter: (params: unknown) => {
-        const p = (Array.isArray(params) ? params : [])
+        const allParams = (Array.isArray(params) ? params : [])
           .filter((item): item is { seriesId: string, value: number | null, dataIndex: number } =>
-            Boolean(item && typeof item === 'object' && typeof (item as { seriesId?: unknown }).seriesId === 'string' && (item as { seriesId: string }).seriesId.startsWith('ping-task-')))
-        if (!p.length)
+            Boolean(item && typeof item === 'object' && typeof (item as { seriesId?: unknown }).seriesId === 'string' && typeof (item as { dataIndex?: unknown }).dataIndex === 'number'))
+        const p = allParams.filter(item => item.seriesId.startsWith('ping-task-'))
+        const anchorParam = p[0] ?? allParams.find(item => item.seriesId === 'ping-loss-bars')
+        if (!anchorParam)
           return ''
-        const firstParam = p[0]
-        if (!firstParam)
-          return ''
-        const rowData = data[firstParam.dataIndex]
+        const rowData = data[anchorParam.dataIndex]
         if (!rowData)
           return ''
 
-        const slotLossMap = lossBySlotAndTask.value.get(firstParam.dataIndex)
+        const slotLossMap = lossBySlotAndTask.value.get(anchorParam.dataIndex)
         const time = rowData.time as string
         const timeStr = formatTimeForTooltip(time, hours)
 
         // Tooltip 始终读取原始行，绝不展示绘制副本中的插值值。
-        const rawItems = p
-          .map((item) => {
-            const task = taskById.value.get(Number(item.seriesId.replace('ping-task-', '')))
-            const rawValue = task ? rowData[task.id] : null
-            const lossPct = task && showLoss.value ? (slotLossMap?.get(task.id) ?? 0) : 0
+        const includeLatency = showDelay.value
+        const taskListForTooltip = p.length > 0
+          ? p
+              .map(item => taskById.value.get(Number(item.seriesId.replace('ping-task-', ''))))
+              .filter((task): task is NonNullable<typeof task> => Boolean(task))
+          : selectedTasks.value
+        const rawItems = taskListForTooltip
+          .map((task) => {
+            const rawValue = includeLatency ? rowData[task.id] : null
+            const lossPct = showLoss.value ? (slotLossMap?.get(task.id) ?? 0) : 0
             return {
-              ...item,
               task,
               rawValue: typeof rawValue === 'number' && Number.isFinite(rawValue) ? rawValue : null,
               lossPct,
             }
           })
           .filter(item => item.rawValue !== null || item.lossPct > 0)
-          .sort((a, b) => (a.rawValue ?? Number.POSITIVE_INFINITY) - (b.rawValue ?? Number.POSITIVE_INFINITY))
+          .sort((a, b) => includeLatency
+            ? (a.rawValue ?? Number.POSITIVE_INFINITY) - (b.rawValue ?? Number.POSITIVE_INFINITY)
+            : b.lossPct - a.lossPct)
 
         if (!rawItems.length)
           return ''
@@ -1069,13 +1105,16 @@ const pingChartOption = computed(() => {
         html += '<div style="display:flex;flex-direction:column;gap:4px">'
 
         for (const item of rawItems) {
-          const color = item.task ? colorMap.get(item.task.id) || chartColors[0] : chartColors[0]
+          const color = colorMap.get(item.task.id) || palette[0]
           const colorDot = `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${color};margin-right:8px;flex-shrink:0"></span>`
+          const lossMargin = includeLatency ? '8px' : '12px'
           const lossBadge = item.lossPct > 0
-            ? `<span style="margin-left:8px;padding:0 5px;border-radius:4px;font-size:10px;font-weight:600;color:${lossTextColor};background:${lossBgColor};font-variant-numeric:tabular-nums">丢包 ${item.lossPct.toFixed(1)}%</span>`
+            ? `<span style="margin-left:${lossMargin};padding:0 5px;border-radius:4px;font-size:10px;font-weight:600;color:${lossTextColor};background:${lossBgColor};font-variant-numeric:tabular-nums">丢包 ${item.lossPct.toFixed(1)}%</span>`
             : ''
-          const latencyText = item.rawValue !== null ? `${Math.round(item.rawValue)} ms` : '—'
-          html += `<div style="display:flex;align-items:center">${colorDot}<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeTooltipText(item.task?.name ?? '')}</span>${lossBadge}<span style="margin-left:12px;font-weight:600;font-variant-numeric:tabular-nums">${latencyText}</span></div>`
+          const latencyHtml = includeLatency
+            ? `<span style="margin-left:12px;font-weight:600;font-variant-numeric:tabular-nums">${item.rawValue !== null ? `${Math.round(item.rawValue)} ms` : '—'}</span>`
+            : ''
+          html += `<div style="display:flex;align-items:center">${colorDot}<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeTooltipText(item.task.name)}</span>${lossBadge}${latencyHtml}</div>`
         }
         html += '</div>'
         return html
@@ -1232,10 +1271,10 @@ onUnmounted(() => {
         <span>OBSERVATION WINDOW</span>
         <Tabs v-if="pingHistoryEnabled" v-model="selectedView" class="w-full items-center">
           <div class="min-w-0 flex-1 overflow-x-auto pointer-events-auto">
-            <TabsList class="lnl-ping-window-tabs w-max h-8 rounded-xl bg-transparent">
+            <TabsList class="lnl-ping-window-tabs w-max h-9.5 gap-1 p-1 rounded-xl bg-transparent">
               <TabsTrigger
                 v-for="view in availableViews" :key="view.label" :value="view.label"
-                class="lnl-ping-window-tab h-7 flex-none shrink-0 rounded-lg border-none px-3 text-xs shadow-none"
+                class="lnl-ping-window-tab h-7.5 flex-none shrink-0 rounded-lg border-none px-3.5 text-xs font-medium shadow-none"
               >
                 {{ view.label }}
               </TabsTrigger>

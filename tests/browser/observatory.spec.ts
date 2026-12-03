@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
 
-const introSessionKey = 'komari-observatory:intro:1.6.2'
+const introSessionKey = 'komari-observatory:intro:1.7.0'
 const introEnabledCacheKey = 'komari-observatory:intro-enabled:v1'
 
 async function emulateStandaloneDisplayMode(page: Page) {
@@ -73,7 +73,7 @@ test('recovers once when the desktop entry asset is replaced by stale HTML', asy
   expect(entryRequests).toBeGreaterThanOrEqual(2)
   await expect(page.locator('#lnl-boot-fallback')).toHaveCount(0)
   await expect.poll(() => page.evaluate(() => ({
-    attempt: sessionStorage.getItem('komari-observatory:boot-recovery:1.6.2'),
+    attempt: sessionStorage.getItem('komari-observatory:boot-recovery:1.7.0'),
     cacheDeletes: Number(sessionStorage.getItem('__lnl_boot_cache_deletes') || 0),
     recoveryQuery: new URL(location.href).searchParams.has('__komari_boot_recovery'),
     unregisters: Number(sessionStorage.getItem('__lnl_boot_unregisters') || 0),

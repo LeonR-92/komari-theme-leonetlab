@@ -3,7 +3,6 @@ import type { RecordFormat } from '@/utils/recordHelper'
 import type { MetricSeries, StatusRecord } from '@/utils/rpc'
 import { Icon } from '@iconify/vue'
 import { useDocumentVisibility, useIntervalFn, useMediaQuery } from '@vueuse/core'
-import dayjs from 'dayjs'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import VChart from 'vue-echarts'
 import ChartViewport from '@/components/ChartViewport.vue'
@@ -14,13 +13,22 @@ import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useBackgroundSurface } from '@/composables/useBackgroundSurface'
 import { useMotionPreference } from '@/composables/useMotionPreference'
-import { useAppStore } from '@/stores/app'
+import { EDITORIAL_ACCENT_COLORS, useAppStore } from '@/stores/app'
 import { useNodesStore } from '@/stores/nodes'
 import { alignGpuHistorySeries, GPU_HISTORY_FALLBACK_MAX_HOURS } from '@/utils/gpuHistory'
 import { formatBytes, formatBytesSplit } from '@/utils/helper'
 import { isMetricCapabilityUnavailable, listAvailableMetricDefinitions } from '@/utils/metricCapabilities'
 import { isMobileLike } from '@/utils/mobilePerf'
-import { fillMissingTimePoints, getAdaptiveHistoryDisplayIntervalSeconds, getHistoryDisplayIntervalSeconds, getSparsePointSymbolSize, isCrossDayRange } from '@/utils/recordHelper'
+import {
+  computeBinaryByteAxis,
+  fillMissingTimePoints,
+  formatAxisTimeLabel,
+  formatTooltipTimeLabel,
+  getAdaptiveHistoryDisplayIntervalSeconds,
+  getHistoryDisplayIntervalSeconds,
+  getSparsePointSymbolSize,
+  isCrossDayRange,
+} from '@/utils/recordHelper'
 import { getSharedRpc, synthesizeGpuMetricSeriesFromDevices } from '@/utils/rpc'
 import '@/utils/echarts' // 共享 ECharts 配置
 
@@ -54,31 +62,83 @@ const dataUpdateInterval = computed(() => appStore.dataUpdateIntervalMs)
 // 使用 store 中的 isDark computed
 const isDark = computed(() => appStore.isDark)
 
-// 恢复正式版的指标辨识色；网络上传与进程改用绿/蓝语义，避免零值与紫色线干扰。
-const chartColors = {
-  primary: '#FF6B6B',
-  primaryAreaStrong: 'rgba(255, 107, 107, 0.25)',
-  primaryAreaFaint: 'rgba(255, 107, 107, 0.02)',
-  secondary: '#FFB347',
-  tertiary: '#4ECDC4',
-  networkUp: '#34D399',
-  quaternary: '#60A5FA',
-  quaternaryAreaStrong: 'rgba(96, 165, 250, 0.22)',
-  quaternaryAreaFaint: 'rgba(96, 165, 250, 0.02)',
-  quinary: '#60A5FA',
-}
+// 恢复正式版的指标辨识色；Editorial 模式下使用 Anthropic 低饱和印刷色板。
+const chartColors = computed(() => {
+  if (appStore.isEditorial) {
+    const mode = isDark.value ? 'dark' : 'light'
+    const lead = EDITORIAL_ACCENT_COLORS[appStore.editorialAccent][mode].primary
+    if (mode === 'dark') {
+      return {
+        primary: lead,
+        primaryAreaStrong: `${lead}33`,
+        primaryAreaFaint: `${lead}05`,
+        secondary: '#d4a35d',
+        tertiary: '#84a881',
+        tertiaryAreaStrong: 'rgba(132, 168, 129, 0.24)',
+        tertiaryAreaFaint: 'rgba(132, 168, 129, 0.02)',
+        networkUp: '#7ca886',
+        quaternary: '#7aa5d4',
+        quaternaryAreaStrong: 'rgba(122, 165, 212, 0.22)',
+        quaternaryAreaFaint: 'rgba(122, 165, 212, 0.02)',
+        quinary: '#7aa5d4',
+      }
+    }
+    return {
+      primary: lead,
+      primaryAreaStrong: `${lead}2B`,
+      primaryAreaFaint: `${lead}05`,
+      secondary: '#b88644',
+      tertiary: '#6e8b6b',
+      tertiaryAreaStrong: 'rgba(110, 139, 107, 0.22)',
+      tertiaryAreaFaint: 'rgba(110, 139, 107, 0.02)',
+      networkUp: '#5f8a6e',
+      quaternary: '#5c86b4',
+      quaternaryAreaStrong: 'rgba(92, 134, 180, 0.2)',
+      quaternaryAreaFaint: 'rgba(92, 134, 180, 0.02)',
+      quinary: '#5c86b4',
+    }
+  }
+  return {
+    primary: '#FF6B6B',
+    primaryAreaStrong: 'rgba(255, 107, 107, 0.25)',
+    primaryAreaFaint: 'rgba(255, 107, 107, 0.02)',
+    secondary: '#FFB347',
+    tertiary: '#4ECDC4',
+    tertiaryAreaStrong: 'rgba(78, 205, 196, 0.25)',
+    tertiaryAreaFaint: 'rgba(78, 205, 196, 0.02)',
+    networkUp: '#34D399',
+    quaternary: '#60A5FA',
+    quaternaryAreaStrong: 'rgba(96, 165, 250, 0.22)',
+    quaternaryAreaFaint: 'rgba(96, 165, 250, 0.02)',
+    quinary: '#60A5FA',
+  }
+})
 
 // 图表主题相关颜色
-const chartThemeColors = computed(() => ({
-  text: isDark.value ? 'rgba(255, 255, 255, 0.85)' : 'rgba(0, 0, 0, 0.85)',
-  textSecondary: isDark.value ? 'rgba(255, 255, 255, 0.55)' : 'rgba(0, 0, 0, 0.55)',
-  textTertiary: isDark.value ? 'rgba(255, 255, 255, 0.35)' : 'rgba(0, 0, 0, 0.35)',
-  borderColor: isDark.value ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.1)',
-  splitLineColor: isDark.value ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.06)',
-  tooltipBg: isDark.value ? 'rgba(40, 40, 40, 0.95)' : 'rgba(255, 255, 255, 0.8)',
-  tooltipShadow: isDark.value ? 'rgba(0, 0, 0, 0.4)' : 'rgba(0, 0, 0, 0.06)',
-  crosshairColor: isDark.value ? 'rgba(255, 255, 255, 0.15)' : 'rgba(0, 0, 0, 0.1)',
-}))
+const chartThemeColors = computed(() => {
+  if (appStore.isEditorial) {
+    return {
+      text: isDark.value ? '#f4f2ec' : '#141413',
+      textSecondary: isDark.value ? '#a6a39b' : '#5e5b54',
+      textTertiary: isDark.value ? '#78756d' : '#8c887f',
+      borderColor: isDark.value ? 'rgba(244, 242, 236, 0.14)' : 'rgba(20, 20, 19, 0.1)',
+      splitLineColor: isDark.value ? 'rgba(244, 242, 236, 0.08)' : 'rgba(20, 20, 19, 0.07)',
+      tooltipBg: isDark.value ? 'rgba(28, 27, 25, 0.96)' : 'rgba(250, 249, 245, 0.96)',
+      tooltipShadow: isDark.value ? 'rgba(0, 0, 0, 0.45)' : 'rgba(20, 20, 19, 0.09)',
+      crosshairColor: isDark.value ? 'rgba(244, 242, 236, 0.18)' : 'rgba(20, 20, 19, 0.12)',
+    }
+  }
+  return {
+    text: isDark.value ? 'rgba(255, 255, 255, 0.85)' : 'rgba(0, 0, 0, 0.85)',
+    textSecondary: isDark.value ? 'rgba(255, 255, 255, 0.55)' : 'rgba(0, 0, 0, 0.55)',
+    textTertiary: isDark.value ? 'rgba(255, 255, 255, 0.35)' : 'rgba(0, 0, 0, 0.35)',
+    borderColor: isDark.value ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.1)',
+    splitLineColor: isDark.value ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.06)',
+    tooltipBg: isDark.value ? 'rgba(40, 40, 40, 0.95)' : 'rgba(255, 255, 255, 0.8)',
+    tooltipShadow: isDark.value ? 'rgba(0, 0, 0, 0.4)' : 'rgba(0, 0, 0, 0.06)',
+    crosshairColor: isDark.value ? 'rgba(255, 255, 255, 0.15)' : 'rgba(0, 0, 0, 0.1)',
+  }
+})
 
 // 通用 Tooltip 配置
 const baseTooltipConfig = computed(() => ({
@@ -515,29 +575,21 @@ const hasRenderableBaseData = computed(() => remoteData.value.some(record => [
 
 // ==================== 工具函数 ====================
 
-function formatTime(time: string, showDate: boolean): string {
-  const date = dayjs(time)
-  if (showDate) {
-    return date.format('M/D HH:mm')
-  }
-  return date.format('HH:mm')
+const crossDayRange = computed(() => isCrossDayRange(chartData.value.map(r => Date.parse(r.time))))
+const showDateInAxis = computed(() => (selectedHours.value || 1) >= 24 || crossDayRange.value)
+
+function formatTime(time: string, showDate: boolean, hours = selectedHours.value || 1): string {
+  return formatAxisTimeLabel(time, hours, showDate)
 }
 
-function formatTimeForTooltip(time: string, hours: number): string {
-  const date = dayjs(time)
-  if (hours < 24) {
-    return date.format('HH:mm:ss')
-  }
-  return date.format('MM/DD HH:mm')
+function formatTimeForTooltip(time: string, hours: number, crossDay = crossDayRange.value): string {
+  return formatTooltipTimeLabel(time, hours, crossDay)
 }
-
-const showDateInAxis = computed(() => (selectedHours.value || 1) >= 24
-  || isCrossDayRange(chartData.value.map(r => Date.parse(r.time))))
 
 // 通用 X 轴配置
 const baseXAxisConfig = computed(() => ({
   type: 'category' as const,
-  data: chartData.value.map(r => formatTime(r.time, showDateInAxis.value)),
+  data: chartData.value.map(r => formatTime(r.time, showDateInAxis.value, selectedHours.value || 1)),
   axisLabel: {
     fontSize: 11,
     color: chartThemeColors.value.textSecondary,
@@ -580,13 +632,17 @@ const connectionValues = computed(() => chartData.value.map(r => r.connections))
 const udpConnectionValues = computed(() => chartData.value.map(r => r.connections_udp))
 const processValues = computed(() => chartData.value.map(r => r.process))
 
+const memoryAxisBounds = computed(() => computeBinaryByteAxis([...ramValues.value, ...swapValues.value]))
+const diskAxisBounds = computed(() => computeBinaryByteAxis(diskValues.value))
+const networkAxisBounds = computed(() => computeBinaryByteAxis([...networkInValues.value, ...networkOutValues.value]))
+
 // ==================== 图表配置 ====================
 
 // CPU 图表
 const cpuChartOption = computed(() => ({
   ...chartAnimationConfig.value,
   // 全局颜色配置（确保 Tooltip 圆点颜色与线条一致）
-  color: [chartColors.primary, chartColors.secondary],
+  color: [chartColors.value.primary, chartColors.value.secondary],
   tooltip: {
     ...baseTooltipConfig.value,
     formatter: (params: unknown) => {
@@ -647,7 +703,7 @@ const cpuChartOption = computed(() => ({
       showSymbol: true,
       symbolSize: (_value: unknown, params: { dataIndex: number }) => getSparsePointSymbolSize(cpuValues.value, params.dataIndex),
       yAxisIndex: 0,
-      lineStyle: { width: 1.5, color: chartColors.primary, cap: 'round' as const },
+      lineStyle: { width: 1.5, color: chartColors.value.primary, cap: 'round' as const },
       areaStyle: {
         color: {
           type: 'linear',
@@ -656,8 +712,8 @@ const cpuChartOption = computed(() => ({
           x2: 0,
           y2: 1,
           colorStops: [
-            { offset: 0, color: chartColors.primaryAreaStrong },
-            { offset: 1, color: chartColors.primaryAreaFaint },
+            { offset: 0, color: chartColors.value.primaryAreaStrong },
+            { offset: 1, color: chartColors.value.primaryAreaFaint },
           ],
         },
       },
@@ -672,7 +728,7 @@ const cpuChartOption = computed(() => ({
       showSymbol: true,
       symbolSize: (_value: unknown, params: { dataIndex: number }) => getSparsePointSymbolSize(loadValues.value, params.dataIndex),
       yAxisIndex: 1,
-      lineStyle: { width: 1.5, color: chartColors.secondary, cap: 'round' as const },
+      lineStyle: { width: 1.5, color: chartColors.value.secondary, cap: 'round' as const },
     },
   ],
 }))
@@ -680,7 +736,7 @@ const cpuChartOption = computed(() => ({
 // 内存图表
 const memoryChartOption = computed(() => ({
   ...chartAnimationConfig.value,
-  color: [chartColors.primary, chartColors.secondary],
+  color: [chartColors.value.primary, chartColors.value.secondary],
   tooltip: {
     ...baseTooltipConfig.value,
     formatter: (params: unknown) => {
@@ -724,6 +780,10 @@ const memoryChartOption = computed(() => ({
     ...baseYAxisConfig.value,
     name: '内存',
     nameTextStyle: { color: chartThemeColors.value.textSecondary, padding: [0, 40, 0, 0] },
+    min: 0,
+    ...(memoryAxisBounds.value
+      ? { max: memoryAxisBounds.value.max, interval: memoryAxisBounds.value.interval }
+      : {}),
     axisLabel: {
       ...baseYAxisConfig.value.axisLabel,
       formatter: (val: number) => formatBytes(val),
@@ -739,7 +799,7 @@ const memoryChartOption = computed(() => ({
       connectNulls: false,
       showSymbol: true,
       symbolSize: (_value: unknown, params: { dataIndex: number }) => getSparsePointSymbolSize(ramValues.value, params.dataIndex),
-      lineStyle: { width: 1.5, color: chartColors.primary, cap: 'round' as const },
+      lineStyle: { width: 1.5, color: chartColors.value.primary, cap: 'round' as const },
       areaStyle: {
         color: {
           type: 'linear',
@@ -748,8 +808,8 @@ const memoryChartOption = computed(() => ({
           x2: 0,
           y2: 1,
           colorStops: [
-            { offset: 0, color: chartColors.primaryAreaStrong },
-            { offset: 1, color: chartColors.primaryAreaFaint },
+            { offset: 0, color: chartColors.value.primaryAreaStrong },
+            { offset: 1, color: chartColors.value.primaryAreaFaint },
           ],
         },
       },
@@ -763,7 +823,7 @@ const memoryChartOption = computed(() => ({
       connectNulls: false,
       showSymbol: true,
       symbolSize: (_value: unknown, params: { dataIndex: number }) => getSparsePointSymbolSize(swapValues.value, params.dataIndex),
-      lineStyle: { width: 1.5, color: chartColors.secondary, cap: 'round' as const },
+      lineStyle: { width: 1.5, color: chartColors.value.secondary, cap: 'round' as const },
     },
   ],
 }))
@@ -771,7 +831,7 @@ const memoryChartOption = computed(() => ({
 // 磁盘图表
 const diskChartOption = computed(() => ({
   ...chartAnimationConfig.value,
-  color: [chartColors.tertiary],
+  color: [chartColors.value.tertiary],
   tooltip: {
     ...baseTooltipConfig.value,
     formatter: (params: unknown) => {
@@ -807,6 +867,10 @@ const diskChartOption = computed(() => ({
     ...baseYAxisConfig.value,
     name: '磁盘',
     nameTextStyle: { color: chartThemeColors.value.textSecondary, padding: [0, 40, 0, 0] },
+    min: 0,
+    ...(diskAxisBounds.value
+      ? { max: diskAxisBounds.value.max, interval: diskAxisBounds.value.interval }
+      : {}),
     axisLabel: {
       ...baseYAxisConfig.value.axisLabel,
       formatter: (val: number) => formatBytes(val),
@@ -822,7 +886,7 @@ const diskChartOption = computed(() => ({
       connectNulls: false,
       showSymbol: true,
       symbolSize: (_value: unknown, params: { dataIndex: number }) => getSparsePointSymbolSize(diskValues.value, params.dataIndex),
-      lineStyle: { width: 1.5, color: chartColors.tertiary, cap: 'round' as const },
+      lineStyle: { width: 1.5, color: chartColors.value.tertiary, cap: 'round' as const },
       areaStyle: {
         color: {
           type: 'linear',
@@ -831,8 +895,8 @@ const diskChartOption = computed(() => ({
           x2: 0,
           y2: 1,
           colorStops: [
-            { offset: 0, color: 'rgba(78, 205, 196, 0.25)' },
-            { offset: 1, color: 'rgba(78, 205, 196, 0.02)' },
+            { offset: 0, color: chartColors.value.tertiaryAreaStrong },
+            { offset: 1, color: chartColors.value.tertiaryAreaFaint },
           ],
         },
       },
@@ -843,7 +907,7 @@ const diskChartOption = computed(() => ({
 // 网络图表
 const networkChartOption = computed(() => ({
   ...chartAnimationConfig.value,
-  color: [chartColors.quinary, chartColors.networkUp],
+  color: [chartColors.value.quinary, chartColors.value.networkUp],
   tooltip: {
     ...baseTooltipConfig.value,
     formatter: (params: unknown) => {
@@ -885,9 +949,13 @@ const networkChartOption = computed(() => ({
     ...baseYAxisConfig.value,
     name: '速度',
     nameTextStyle: { color: chartThemeColors.value.textSecondary, padding: [0, 40, 0, 0] },
+    min: 0,
+    ...(networkAxisBounds.value
+      ? { max: networkAxisBounds.value.max, interval: networkAxisBounds.value.interval }
+      : {}),
     axisLabel: {
       ...baseYAxisConfig.value.axisLabel,
-      formatter: (val: number) => formatBytes(val),
+      formatter: (val: number) => `${formatBytes(val)}/s`,
     },
   },
   series: [
@@ -900,7 +968,7 @@ const networkChartOption = computed(() => ({
       connectNulls: false,
       showSymbol: true,
       symbolSize: (_value: unknown, params: { dataIndex: number }) => getSparsePointSymbolSize(networkInValues.value, params.dataIndex),
-      lineStyle: { width: 1.5, color: chartColors.quinary, cap: 'round' as const },
+      lineStyle: { width: 1.5, color: chartColors.value.quinary, cap: 'round' as const },
     },
     {
       name: '上传',
@@ -911,7 +979,7 @@ const networkChartOption = computed(() => ({
       connectNulls: false,
       showSymbol: true,
       symbolSize: (_value: unknown, params: { dataIndex: number }) => getSparsePointSymbolSize(networkOutValues.value, params.dataIndex),
-      lineStyle: { width: 1.5, color: chartColors.networkUp, cap: 'round' as const },
+      lineStyle: { width: 1.5, color: chartColors.value.networkUp, cap: 'round' as const },
     },
   ],
 }))
@@ -919,7 +987,7 @@ const networkChartOption = computed(() => ({
 // 连接数图表
 const connectionsChartOption = computed(() => ({
   ...chartAnimationConfig.value,
-  color: [chartColors.primary, chartColors.tertiary],
+  color: [chartColors.value.primary, chartColors.value.tertiary],
   tooltip: {
     ...baseTooltipConfig.value,
     formatter: (params: unknown) => {
@@ -978,7 +1046,7 @@ const connectionsChartOption = computed(() => ({
       connectNulls: false,
       showSymbol: true,
       symbolSize: (_value: unknown, params: { dataIndex: number }) => getSparsePointSymbolSize(connectionValues.value, params.dataIndex),
-      lineStyle: { width: 1.5, color: chartColors.primary, cap: 'round' as const },
+      lineStyle: { width: 1.5, color: chartColors.value.primary, cap: 'round' as const },
     },
     {
       name: 'UDP',
@@ -989,7 +1057,7 @@ const connectionsChartOption = computed(() => ({
       connectNulls: false,
       showSymbol: true,
       symbolSize: (_value: unknown, params: { dataIndex: number }) => getSparsePointSymbolSize(udpConnectionValues.value, params.dataIndex),
-      lineStyle: { width: 1.5, color: chartColors.tertiary, cap: 'round' as const },
+      lineStyle: { width: 1.5, color: chartColors.value.tertiary, cap: 'round' as const },
     },
   ],
 }))
@@ -997,7 +1065,7 @@ const connectionsChartOption = computed(() => ({
 // 进程数图表
 const processChartOption = computed(() => ({
   ...chartAnimationConfig.value,
-  color: [chartColors.quaternary],
+  color: [chartColors.value.quaternary],
   tooltip: {
     ...baseTooltipConfig.value,
     formatter: (params: unknown) => {
@@ -1045,7 +1113,7 @@ const processChartOption = computed(() => ({
       connectNulls: false,
       showSymbol: true,
       symbolSize: (_value: unknown, params: { dataIndex: number }) => getSparsePointSymbolSize(processValues.value, params.dataIndex),
-      lineStyle: { width: 1.5, color: chartColors.quaternary, cap: 'round' as const },
+      lineStyle: { width: 1.5, color: chartColors.value.quaternary, cap: 'round' as const },
       areaStyle: {
         color: {
           type: 'linear',
@@ -1054,8 +1122,8 @@ const processChartOption = computed(() => ({
           x2: 0,
           y2: 1,
           colorStops: [
-            { offset: 0, color: chartColors.quaternaryAreaStrong },
-            { offset: 1, color: chartColors.quaternaryAreaFaint },
+            { offset: 0, color: chartColors.value.quaternaryAreaStrong },
+            { offset: 1, color: chartColors.value.quaternaryAreaFaint },
           ],
         },
       },
@@ -1189,8 +1257,13 @@ const alignedOptionalMetricData = computed(() => {
   })
 })
 
-const showDateInOptionalAxis = computed(() => optionalWindowHours.value >= 24
-  || isCrossDayRange(alignedOptionalMetricData.value.timestamps))
+const optionalCrossDayRange = computed(() => isCrossDayRange(alignedOptionalMetricData.value.timestamps))
+const showDateInOptionalAxis = computed(() => optionalWindowHours.value >= 24 || optionalCrossDayRange.value)
+const optionalMemoryAxisBounds = computed(() => {
+  if (extendedTelemetryTab.value !== 'gpu-memory')
+    return null
+  return computeBinaryByteAxis(alignedOptionalMetricData.value.valuesBySeries.flat())
+})
 
 function metricSeriesLabel(series: MetricSeries, index: number): string {
   const device = series.tags?.device_name || series.tags?.device || series.tags?.name || series.tags?.device_index
@@ -1208,16 +1281,33 @@ function formatOptionalMetricValue(value: number): string {
   if (extendedTelemetryTab.value === 'gpu-memory')
     return formatBytes(value)
   if (extendedTelemetryTab.value === 'gpu-temperature')
-    return `${Math.round(value)} °C`
+    return Number.isInteger(value) ? `${value} °C` : `${(Math.round(value * 10) / 10).toFixed(1)} °C`
   return `${Math.round(value * 10) / 10}%`
 }
 
 const optionalMetricChartOption = computed(() => ({
   ...chartAnimationConfig.value,
-  color: [chartColors.tertiary, chartColors.quinary, chartColors.networkUp, chartColors.secondary],
+  color: [chartColors.value.tertiary, chartColors.value.quinary, chartColors.value.networkUp, chartColors.value.secondary],
   tooltip: {
     ...baseTooltipConfig.value,
-    valueFormatter: (value: number) => formatOptionalMetricValue(value),
+    formatter: (params: unknown) => {
+      const p = renderableTooltipParams(params)
+      if (!p.length)
+        return ''
+      const firstParam = p[0]
+      const ts = firstParam ? alignedOptionalMetricData.value.timestamps[firstParam.dataIndex] : undefined
+      if (ts === undefined)
+        return ''
+      const timeStr = formatTimeForTooltip(new Date(ts).toISOString(), optionalWindowHours.value, optionalCrossDayRange.value)
+      let html = `<div style="font-weight:600;margin-bottom:6px;color:${chartThemeColors.value.textSecondary}">${timeStr}</div>`
+      html += '<div style="display:flex;flex-direction:column;gap:4px">'
+      for (const item of p) {
+        const dot = `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${item.color};margin-right:8px;flex-shrink:0"></span>`
+        html += `<div style="display:flex;align-items:center">${dot}<span>${item.seriesName}</span><span style="margin-left:auto;font-weight:600;margin-left:16px">${formatOptionalMetricValue(Number(item.value))}</span></div>`
+      }
+      html += '</div>'
+      return html
+    },
   },
   legend: {
     bottom: 4,
@@ -1228,13 +1318,17 @@ const optionalMetricChartOption = computed(() => ({
   grid: chartMarginWithLegend.value,
   xAxis: {
     ...baseXAxisConfig.value,
-    data: alignedOptionalMetricData.value.timestamps.map(time => formatTime(new Date(time).toISOString(), showDateInOptionalAxis.value)),
+    data: alignedOptionalMetricData.value.timestamps.map(time => formatTime(new Date(time).toISOString(), showDateInOptionalAxis.value, optionalWindowHours.value)),
   },
   yAxis: {
     ...baseYAxisConfig.value,
     name: extendedTelemetryTab.value === 'gpu-memory' ? '显存' : extendedTelemetryTab.value === 'gpu-temperature' ? '°C' : '%',
     min: 0,
-    max: extendedTelemetryTab.value === 'gpu' ? 100 : undefined,
+    ...(extendedTelemetryTab.value === 'gpu'
+      ? { max: 100 }
+      : optionalMemoryAxisBounds.value
+        ? { max: optionalMemoryAxisBounds.value.max, interval: optionalMemoryAxisBounds.value.interval }
+        : {}),
     axisLabel: {
       ...baseYAxisConfig.value.axisLabel,
       formatter: (value: number) => extendedTelemetryTab.value === 'gpu-memory' ? formatBytes(value) : Math.round(value).toString(),
@@ -1530,10 +1624,10 @@ onUnmounted(() => {
   >
     <!-- 时间选择器 -->
     <Tabs v-model="selectedView" class="w-full min-w-0 items-center overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      <TabsList :class="pickSurfaceClass('h-8 min-w-max bg-background/60 pointer-events-auto rounded-md', 'h-8 min-w-max bg-background/50 backdrop-blur-xl pointer-events-auto rounded-md')">
+      <TabsList :class="pickSurfaceClass('h-10 min-w-max gap-1.5 bg-background/60 p-1 pointer-events-auto rounded-xl', 'h-10 min-w-max gap-1.5 bg-background/50 p-1 backdrop-blur-xl pointer-events-auto rounded-xl')">
         <TabsTrigger
           v-for="view in availableViews" :key="view.label" :value="view.label"
-          class="lnl-history-tab h-6.5 text-xs border-none shadow-none rounded-sm"
+          class="lnl-history-tab h-8 px-3.5 text-xs font-medium border-none shadow-none rounded-lg"
         >
           {{ view.label }}
         </TabsTrigger>
@@ -1699,12 +1793,12 @@ onUnmounted(() => {
               <span class="text-base font-bold shrink-0">扩展遥测</span>
               <div class="min-w-0 flex items-center gap-2">
                 <Tabs v-model="extendedTelemetryTab" class="min-w-0 max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                  <TabsList class="h-7 min-w-max justify-start bg-foreground/5 rounded-sm sm:justify-center">
+                  <TabsList class="h-8.5 min-w-max justify-start gap-1 bg-foreground/5 p-1 rounded-lg sm:justify-center">
                     <TabsTrigger
                       v-for="tab in extendedTelemetryTabs"
                       :key="tab.value"
                       :value="tab.value"
-                      class="lnl-history-tab h-5.5 flex-none shrink-0 px-2 text-[11px] border-none shadow-none rounded-xs"
+                      class="lnl-history-tab h-6.5 flex-none shrink-0 px-3 text-xs font-medium border-none shadow-none rounded-md"
                     >
                       {{ tab.label }}
                     </TabsTrigger>

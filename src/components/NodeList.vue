@@ -310,6 +310,7 @@ function getCustomTags(node: NodeData): Array<string> {
         <div
           v-for="(node, index) in sortedNodes"
           :key="getRowTransitionKey(node)"
+          :data-vt-row="index < 6 ? index : undefined"
           role="link"
           tabindex="0"
           class="lnl-node-row relative flex h-[72px] cursor-pointer flex-col justify-center px-3"
@@ -484,10 +485,10 @@ function getCustomTags(node: NodeData): Array<string> {
                       {{ formatBytes(node.net_total_down ?? 0) }}
                     </span>
                     <span
-                      v-if="formatTrafficCycleLabel(node.traffic_cycle_mode, node.traffic_reset_day)"
+                      v-if="formatTrafficCycleLabel(node.traffic_cycle_mode, node.traffic_reset_day, node.traffic_cycle_start, node.traffic_cycle_end, node.traffic_calibrated)"
                       class="text-[10px] text-muted-foreground whitespace-nowrap border-t border-border/60 pt-0.5 mt-0.5"
                     >
-                      {{ formatTrafficCycleLabel(node.traffic_cycle_mode, node.traffic_reset_day) }}
+                      {{ formatTrafficCycleLabel(node.traffic_cycle_mode, node.traffic_reset_day, node.traffic_cycle_start, node.traffic_cycle_end, node.traffic_calibrated) }}
                     </span>
                   </template>
                 </DataTooltip>

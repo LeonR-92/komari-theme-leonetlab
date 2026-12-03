@@ -26,6 +26,7 @@ import { getOSImage, getOSName } from '@/utils/osImageHelper'
 import { getRegionDisplayName, getRegionFlagUrl } from '@/utils/regionHelper'
 import { getBillingCycleText, getExpireText, getExpireTextClass } from '@/utils/tagHelper'
 
+const EditorialInstanceDetail = defineAsyncComponent(() => import('@/shells/editorial/EditorialInstanceDetail.vue'))
 const LoadChart = defineAsyncComponent({
   loader: () => import('@/components/LoadChart.vue'),
   loadingComponent: DetailChartSkeleton,
@@ -276,7 +277,13 @@ const trafficProgressStyle = computed(() => ({
 }))
 
 const trafficCycleLabel = computed(() =>
-  formatTrafficCycleLabel(data.value?.traffic_cycle_mode, data.value?.traffic_reset_day),
+  formatTrafficCycleLabel(
+    data.value?.traffic_cycle_mode,
+    data.value?.traffic_reset_day,
+    data.value?.traffic_cycle_start,
+    data.value?.traffic_cycle_end,
+    data.value?.traffic_calibrated,
+  ),
 )
 
 const trafficCycleBadge = computed(() =>
@@ -285,249 +292,252 @@ const trafficCycleBadge = computed(() =>
 </script>
 
 <template>
-  <div class="instance-detail lnl-detail min-h-[calc(100svh-73px)] space-y-5" :class="{ 'is-motion-reduced': appStore.disablePageAnimation }">
-    <div v-if="!nodesStore.initialized" class="lnl-detail-node-loading px-4" role="status" aria-label="节点详情正在加载">
-      <span aria-hidden="true" />
-      <span aria-hidden="true" />
-      <span aria-hidden="true" />
-    </div>
+  <div class="detail-shell-root">
+    <EditorialInstanceDetail v-if="appStore.isEditorial" />
+    <div v-else class="instance-detail lnl-detail min-h-[calc(100svh-73px)] space-y-5" :class="{ 'is-motion-reduced': appStore.disablePageAnimation }">
+      <div v-if="!nodesStore.initialized" class="lnl-detail-node-loading px-4" role="status" aria-label="节点详情正在加载">
+        <span aria-hidden="true" />
+        <span aria-hidden="true" />
+        <span aria-hidden="true" />
+      </div>
 
-    <div v-else-if="!data" class="p-4">
-      <CardX
-        class="lnl-panel-motion border-none rounded-md"
-        :class="pickSurfaceClass('bg-background/60 hover:bg-background', 'bg-background/50 hover:bg-background backdrop-blur-xs')"
-      >
-        <Empty description="节点不存在或已被删除">
-          <template #extra>
-            <Button @click="router.push('/')">
-              返回首页
-            </Button>
-          </template>
-        </Empty>
-      </CardX>
-    </div>
+      <div v-else-if="!data" class="p-4">
+        <CardX
+          class="lnl-panel-motion border-none rounded-md"
+          :class="pickSurfaceClass('bg-background/60 hover:bg-background', 'bg-background/50 hover:bg-background backdrop-blur-xs')"
+        >
+          <Empty description="节点不存在或已被删除">
+            <template #extra>
+              <Button @click="router.push('/')">
+                返回首页
+              </Button>
+            </template>
+          </Empty>
+        </CardX>
+      </div>
 
-    <template v-else>
-      <div class="lnl-detail-hero px-4 flex gap-3 items-center">
-        <Button variant="ghost" size="icon-sm" class="group/back bg-background/50 hover:bg-background" @click="router.push('/')">
-          <Icon icon="tabler:arrow-left" :width="16" :height="16" class="lnl-detail-back-icon" />
-        </Button>
-        <div class="lnl-detail-title flex min-w-0 gap-2 items-center">
-          <img
-            :src="getRegionFlagUrl(data.region)" :alt="getRegionDisplayName(data.region)"
-            class="size-6"
-          >
-          <span class="truncate">{{ data.name }}</span>
+      <template v-else>
+        <div class="lnl-detail-hero px-4 flex gap-3 items-center" data-vt="detail-header">
+          <Button variant="ghost" size="icon-sm" class="group/back bg-background/50 hover:bg-background" @click="router.push('/')">
+            <Icon icon="tabler:arrow-left" :width="16" :height="16" class="lnl-detail-back-icon" />
+          </Button>
+          <div class="lnl-detail-title flex min-w-0 gap-2 items-center">
+            <img
+              :src="getRegionFlagUrl(data.region)" :alt="getRegionDisplayName(data.region)"
+              class="size-6"
+            >
+            <span class="truncate">{{ data.name }}</span>
+          </div>
+          <Badge :variant="data.online ? 'default' : 'destructive'" class="lnl-detail-status shrink-0 !rounded-sm gap-1.5">
+            <span
+              class="size-1.5 rounded-full bg-current"
+              :class="data.online && !appStore.disablePageAnimation ? 'animate-pulse' : ''"
+              aria-hidden="true"
+            />
+            {{ data.online ? '在线' : '离线' }}
+          </Badge>
         </div>
-        <Badge :variant="data.online ? 'default' : 'destructive'" class="lnl-detail-status shrink-0 !rounded-sm gap-1.5">
-          <span
-            class="size-1.5 rounded-full bg-current"
-            :class="data.online && !appStore.disablePageAnimation ? 'animate-pulse' : ''"
-            aria-hidden="true"
-          />
-          {{ data.online ? '在线' : '离线' }}
-        </Badge>
-      </div>
 
-      <div class="lnl-detail-metrics px-4 grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <CardX
-          v-for="(item, index) in metricCards" :key="item.label" hoverable size="small"
-          class="lnl-detail-metric lnl-panel-motion group h-full border-none rounded-md"
-          :class="pickSurfaceClass('bg-background/60 hover:bg-background', 'bg-background/50 hover:bg-background backdrop-blur-xs')"
-          content-class="h-full !p-3"
-          :style="{ '--lnl-stagger-delay': `${index * 45}ms` }"
-        >
-          <div class="flex h-full min-h-10 md:min-h-18 flex-col justify-between gap-3">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-xs font-medium tracking-wider text-muted-foreground">{{ item.label }}</span>
-              <Icon
-                :icon="item.icon" :width="20" :height="20"
-                class="text-slate-500/25 transition-colors group-hover:text-slate-500"
-              />
-            </div>
-            <div class="min-w-0 space-y-1">
-              <div
-                class="flex min-w-0 items-baseline gap-1 truncate font-semibold leading-none"
-                :class="item.valueClass"
-              >
-                <span class="truncate text-base sm:text-2xl">{{ item.value }}</span>
-                <span v-if="item.unit" class="shrink-0 text-[11px] font-medium text-muted-foreground sm:text-xs">
-                  {{ item.unit }}
-                </span>
+        <div class="lnl-detail-metrics px-4 grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <CardX
+            v-for="(item, index) in metricCards" :key="item.label" hoverable size="small"
+            class="lnl-detail-metric lnl-panel-motion group h-full border-none rounded-md"
+            :class="pickSurfaceClass('bg-background/60 hover:bg-background', 'bg-background/50 hover:bg-background backdrop-blur-xs')"
+            content-class="h-full !p-3"
+            :style="{ '--lnl-stagger-delay': `${index * 45}ms` }"
+          >
+            <div class="flex h-full min-h-10 md:min-h-18 flex-col justify-between gap-3">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-medium tracking-wider text-muted-foreground">{{ item.label }}</span>
+                <Icon
+                  :icon="item.icon" :width="20" :height="20"
+                  class="text-slate-500/25 transition-colors group-hover:text-slate-500"
+                />
               </div>
-            </div>
-          </div>
-        </CardX>
-      </div>
-
-      <div class="lnl-detail-info-grid px-4 gap-4 grid grid-cols-1 lg:grid-cols-2">
-        <CardX
-          title="硬件信息" size="small" segmented
-          class="lnl-detail-panel lnl-panel-motion group h-full border-none rounded-md"
-          :class="pickSurfaceClass('bg-background/60 hover:bg-background', 'bg-background/50 hover:bg-background backdrop-blur-xs')"
-        >
-          <div class="gap-3 grid grid-cols-3">
-            <div
-              v-for="(item, index) in hardwareInfo" :key="item.label"
-              class="lnl-detail-field min-w-0 flex flex-col gap-1 rounded-sm bg-slate-500/5 p-2" :class="!index && 'col-span-3'"
-            >
-              <div class="flex gap-1 items-center text-muted-foreground">
-                <Icon v-if="item.icon" :icon="item.icon" :width="14" :height="14" />
-                <span class="text-xs sm:text-sm">{{ item.label }}</span>
-                <DataTooltip
-                  v-if="item.label === 'GPU' && liveGpuDetails.length > 0"
-                  portal placement="bottom" content-class="!rounded-xl p-3 w-[min(20rem,calc(100vw-1rem))]"
+              <div class="min-w-0 space-y-1">
+                <div
+                  class="flex min-w-0 items-baseline gap-1 truncate font-semibold leading-none"
+                  :class="item.valueClass"
                 >
-                  <button
-                    type="button"
-                    class="lnl-detail-gpu-badge ml-auto"
-                    :aria-label="`查看 ${liveGpuCount} 个 GPU 的实时状态`"
-                  >
-                    {{ liveGpuCount }} GPU · {{ Math.round((data?.gpu ?? 0) * 10) / 10 }}%
-                  </button>
-                  <template #content>
-                    <div class="space-y-2 text-xs leading-relaxed">
-                      <div v-for="(device, gpuIndex) in liveGpuDetails" :key="`${device.name}-${gpuIndex}`" class="lnl-detail-gpu-item">
-                        <strong>{{ device.name || `GPU ${gpuIndex + 1}` }}</strong>
-                        <span>{{ Math.round(device.utilization * 10) / 10 }}%</span>
-                        <span>{{ formatBytes(device.memory_used) }} / {{ formatBytes(device.memory_total) }}</span>
-                        <span>{{ device.temperature }} °C</span>
-                      </div>
-                    </div>
-                  </template>
-                </DataTooltip>
-              </div>
-              <span class="text-xs sm:text-sm break-all">{{ item.value }}</span>
-            </div>
-          </div>
-        </CardX>
-
-        <CardX
-          title="系统信息" size="small" segmented
-          class="lnl-detail-panel lnl-panel-motion group h-full border-none rounded-md"
-          :class="pickSurfaceClass('bg-background/60 hover:bg-background', 'bg-background/50 hover:bg-background backdrop-blur-xs')"
-        >
-          <div class="gap-3 grid grid-cols-1 sm:grid-cols-2">
-            <div
-              v-for="item in systemInfo" :key="item.label"
-              class="lnl-detail-field min-w-0 flex flex-col gap-1 rounded-sm bg-slate-500/5 p-2"
-            >
-              <div class="flex gap-1 items-center text-muted-foreground">
-                <Icon v-if="item.icon" :icon="item.icon" :width="14" :height="14" />
-                <span class="text-xs sm:text-sm">{{ item.label }}</span>
-              </div>
-              <div class="flex min-w-0 gap-2 items-center">
-                <img
-                  v-if="item.label === '操作系统'" :src="getOSImage(data.os)" :alt="getOSName(data.os)"
-                  class="size-5 shrink-0"
-                >
-                <span class="text-xs sm:text-sm break-all">
-                  {{ item.value }}
-                </span>
-              </div>
-            </div>
-          </div>
-        </CardX>
-
-        <CardX
-          title="存储信息" size="small" segmented
-          class="lnl-detail-panel lnl-panel-motion group h-full border-none rounded-md"
-          :class="pickSurfaceClass('bg-background/60 hover:bg-background', 'bg-background/50 hover:bg-background backdrop-blur-xs')"
-        >
-          <div class="gap-3 grid grid-cols-3">
-            <div
-              v-for="item in storageInfo" :key="item.label"
-              class="lnl-detail-field min-w-0 flex flex-col gap-1 rounded-sm bg-slate-500/5 p-2"
-            >
-              <div class="flex gap-1 items-center text-muted-foreground">
-                <Icon v-if="item.icon" :icon="item.icon" :width="14" :height="14" />
-                <span class="text-xs sm:text-sm">{{ item.label }}</span>
-              </div>
-              <span class="text-xs sm:text-sm break-all">{{ item.value }}</span>
-            </div>
-          </div>
-        </CardX>
-
-        <CardX
-          title="网络信息" size="small" segmented
-          class="lnl-detail-panel lnl-panel-motion group h-full border-none rounded-md"
-          :class="pickSurfaceClass('bg-background/60 hover:bg-background', 'bg-background/50 hover:bg-background backdrop-blur-xs')"
-        >
-          <div class="gap-3 grid grid-cols-2">
-            <div class="lnl-detail-field relative min-w-0 overflow-hidden rounded-sm bg-slate-500/5 p-2">
-              <div
-                v-if="hasTrafficLimit"
-                class="absolute inset-y-0 left-0 rounded-sm bg-primary/10 pointer-events-none transition-[width] duration-300 ease-out"
-                :style="trafficProgressStyle"
-              />
-              <div class="relative flex flex-col gap-1.5">
-                <div class="flex gap-1 items-center text-muted-foreground">
-                  <Icon icon="icon-park-outline:transfer-data" :width="14" :height="14" />
-                  <span class="text-xs sm:text-sm">总流量</span>
-                  <span
-                    v-if="trafficCycleBadge"
-                    :title="trafficCycleLabel || undefined"
-                    class="px-1.5 py-0.5 rounded-sm bg-background/70 border border-border/60 text-[10px] font-medium text-foreground/80"
-                  >
-                    {{ trafficCycleBadge }}
+                  <span class="truncate text-base sm:text-2xl">{{ item.value }}</span>
+                  <span v-if="item.unit" class="shrink-0 text-[11px] font-medium text-muted-foreground sm:text-xs">
+                    {{ item.unit }}
                   </span>
-                  <div class="flex-1" />
-                  <span
-                    class="hidden sm:block text-[11px] font-medium text-foreground/70"
-                    :title="trafficCycleLabel || undefined"
-                  >{{
-                    formatBytes(data?.net_total_up ?? 0) }} / {{ formatBytes(data?.net_total_down ?? 0) }}</span>
                 </div>
-                <span class="text-xs sm:text-sm break-all">
-                  {{ trafficUsageText }}
-                </span>
-                <span v-if="trafficCycleLabel" class="text-[10px] text-muted-foreground truncate">
-                  {{ trafficCycleLabel }}
-                </span>
               </div>
             </div>
-            <div class="lnl-detail-field min-w-0 flex flex-col gap-1 rounded-sm bg-slate-500/5 p-2">
-              <div class="flex gap-1 items-center text-muted-foreground">
-                <Icon icon="icon-park-outline:dashboard-one" :width="14" :height="14" />
-                <span class="text-xs sm:text-sm">网络速率</span>
-              </div>
-              <span class="text-xs sm:text-sm break-all flex flex-row flex-wrap items-center gap-1">
-                <Icon icon="tabler:chevron-up" width="12" height="12" />
-                {{ formatBytesPerSecond(data?.net_out ?? 0) }}
-                <span class="px-0.5" />
-                <Icon icon="tabler:chevron-down" width="12" height="12" />
-                {{ formatBytesPerSecond(data?.net_in ?? 0) }}
-              </span>
-            </div>
-          </div>
-        </CardX>
-      </div>
+          </CardX>
+        </div>
 
-      <section class="lnl-detail-chart-section mx-4" aria-labelledby="resource-history-title">
-        <header class="lnl-detail-chart-heading">
-          <span class="lnl-detail-chart-index">01</span>
-          <div>
-            <h2 id="resource-history-title">
-              资源与系统记录
-            </h2>
-            <p>CPU、内存、磁盘、网络与进程历史</p>
-          </div>
-        </header>
-        <LoadChart :uuid="data.uuid" class="lnl-detail-chart" data-kind="resource" />
-      </section>
-      <section class="lnl-detail-chart-section mx-4" aria-labelledby="network-history-title">
-        <header class="lnl-detail-chart-heading">
-          <span class="lnl-detail-chart-index">02</span>
-          <div>
-            <h2 id="network-history-title">
-              网络质量记录
-            </h2>
-            <p>探测延迟、抖动与丢包趋势</p>
-          </div>
-        </header>
-        <PingChart :uuid="data.uuid" class="lnl-detail-chart" data-kind="ping" />
-      </section>
-    </template>
+        <div class="lnl-detail-info-grid px-4 gap-4 grid grid-cols-1 lg:grid-cols-2">
+          <CardX
+            title="硬件信息" size="small" segmented
+            class="lnl-detail-panel lnl-panel-motion group h-full border-none rounded-md"
+            :class="pickSurfaceClass('bg-background/60 hover:bg-background', 'bg-background/50 hover:bg-background backdrop-blur-xs')"
+          >
+            <div class="gap-3 grid grid-cols-3">
+              <div
+                v-for="(item, index) in hardwareInfo" :key="item.label"
+                class="lnl-detail-field min-w-0 flex flex-col gap-1 rounded-sm bg-slate-500/5 p-2" :class="!index && 'col-span-3'"
+              >
+                <div class="flex gap-1 items-center text-muted-foreground">
+                  <Icon v-if="item.icon" :icon="item.icon" :width="14" :height="14" />
+                  <span class="text-xs sm:text-sm">{{ item.label }}</span>
+                  <DataTooltip
+                    v-if="item.label === 'GPU' && liveGpuDetails.length > 0"
+                    portal placement="bottom" content-class="!rounded-xl p-3 w-[min(20rem,calc(100vw-1rem))]"
+                  >
+                    <button
+                      type="button"
+                      class="lnl-detail-gpu-badge ml-auto"
+                      :aria-label="`查看 ${liveGpuCount} 个 GPU 的实时状态`"
+                    >
+                      {{ liveGpuCount }} GPU · {{ Math.round((data?.gpu ?? 0) * 10) / 10 }}%
+                    </button>
+                    <template #content>
+                      <div class="space-y-2 text-xs leading-relaxed">
+                        <div v-for="(device, gpuIndex) in liveGpuDetails" :key="`${device.name}-${gpuIndex}`" class="lnl-detail-gpu-item">
+                          <strong>{{ device.name || `GPU ${gpuIndex + 1}` }}</strong>
+                          <span>{{ Math.round(device.utilization * 10) / 10 }}%</span>
+                          <span>{{ formatBytes(device.memory_used) }} / {{ formatBytes(device.memory_total) }}</span>
+                          <span>{{ device.temperature }} °C</span>
+                        </div>
+                      </div>
+                    </template>
+                  </DataTooltip>
+                </div>
+                <span class="text-xs sm:text-sm break-all">{{ item.value }}</span>
+              </div>
+            </div>
+          </CardX>
+
+          <CardX
+            title="系统信息" size="small" segmented
+            class="lnl-detail-panel lnl-panel-motion group h-full border-none rounded-md"
+            :class="pickSurfaceClass('bg-background/60 hover:bg-background', 'bg-background/50 hover:bg-background backdrop-blur-xs')"
+          >
+            <div class="gap-3 grid grid-cols-1 sm:grid-cols-2">
+              <div
+                v-for="item in systemInfo" :key="item.label"
+                class="lnl-detail-field min-w-0 flex flex-col gap-1 rounded-sm bg-slate-500/5 p-2"
+              >
+                <div class="flex gap-1 items-center text-muted-foreground">
+                  <Icon v-if="item.icon" :icon="item.icon" :width="14" :height="14" />
+                  <span class="text-xs sm:text-sm">{{ item.label }}</span>
+                </div>
+                <div class="flex min-w-0 gap-2 items-center">
+                  <img
+                    v-if="item.label === '操作系统'" :src="getOSImage(data.os)" :alt="getOSName(data.os)"
+                    class="size-5 shrink-0"
+                  >
+                  <span class="text-xs sm:text-sm break-all">
+                    {{ item.value }}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </CardX>
+
+          <CardX
+            title="存储信息" size="small" segmented
+            class="lnl-detail-panel lnl-panel-motion group h-full border-none rounded-md"
+            :class="pickSurfaceClass('bg-background/60 hover:bg-background', 'bg-background/50 hover:bg-background backdrop-blur-xs')"
+          >
+            <div class="gap-3 grid grid-cols-3">
+              <div
+                v-for="item in storageInfo" :key="item.label"
+                class="lnl-detail-field min-w-0 flex flex-col gap-1 rounded-sm bg-slate-500/5 p-2"
+              >
+                <div class="flex gap-1 items-center text-muted-foreground">
+                  <Icon v-if="item.icon" :icon="item.icon" :width="14" :height="14" />
+                  <span class="text-xs sm:text-sm">{{ item.label }}</span>
+                </div>
+                <span class="text-xs sm:text-sm break-all">{{ item.value }}</span>
+              </div>
+            </div>
+          </CardX>
+
+          <CardX
+            title="网络信息" size="small" segmented
+            class="lnl-detail-panel lnl-panel-motion group h-full border-none rounded-md"
+            :class="pickSurfaceClass('bg-background/60 hover:bg-background', 'bg-background/50 hover:bg-background backdrop-blur-xs')"
+          >
+            <div class="gap-3 grid grid-cols-2">
+              <div class="lnl-detail-field relative min-w-0 overflow-hidden rounded-sm bg-slate-500/5 p-2">
+                <div
+                  v-if="hasTrafficLimit"
+                  class="absolute inset-y-0 left-0 rounded-sm bg-primary/10 pointer-events-none transition-[width] duration-300 ease-out"
+                  :style="trafficProgressStyle"
+                />
+                <div class="relative flex flex-col gap-1.5">
+                  <div class="flex gap-1 items-center text-muted-foreground">
+                    <Icon icon="icon-park-outline:transfer-data" :width="14" :height="14" />
+                    <span class="text-xs sm:text-sm">总流量</span>
+                    <span
+                      v-if="trafficCycleBadge"
+                      :title="trafficCycleLabel || undefined"
+                      class="px-1.5 py-0.5 rounded-sm bg-background/70 border border-border/60 text-[10px] font-medium text-foreground/80"
+                    >
+                      {{ trafficCycleBadge }}
+                    </span>
+                    <div class="flex-1" />
+                    <span
+                      class="hidden sm:block text-[11px] font-medium text-foreground/70"
+                      :title="trafficCycleLabel || undefined"
+                    >{{
+                      formatBytes(data?.net_total_up ?? 0) }} / {{ formatBytes(data?.net_total_down ?? 0) }}</span>
+                  </div>
+                  <span class="text-xs sm:text-sm break-all">
+                    {{ trafficUsageText }}
+                  </span>
+                  <span v-if="trafficCycleLabel" class="text-[10px] text-muted-foreground truncate">
+                    {{ trafficCycleLabel }}
+                  </span>
+                </div>
+              </div>
+              <div class="lnl-detail-field min-w-0 flex flex-col gap-1 rounded-sm bg-slate-500/5 p-2">
+                <div class="flex gap-1 items-center text-muted-foreground">
+                  <Icon icon="icon-park-outline:dashboard-one" :width="14" :height="14" />
+                  <span class="text-xs sm:text-sm">网络速率</span>
+                </div>
+                <span class="text-xs sm:text-sm break-all flex flex-row flex-wrap items-center gap-1">
+                  <Icon icon="tabler:chevron-up" width="12" height="12" />
+                  {{ formatBytesPerSecond(data?.net_out ?? 0) }}
+                  <span class="px-0.5" />
+                  <Icon icon="tabler:chevron-down" width="12" height="12" />
+                  {{ formatBytesPerSecond(data?.net_in ?? 0) }}
+                </span>
+              </div>
+            </div>
+          </CardX>
+        </div>
+
+        <section class="lnl-detail-chart-section mx-4" aria-labelledby="resource-history-title">
+          <header class="lnl-detail-chart-heading">
+            <span class="lnl-detail-chart-index">01</span>
+            <div>
+              <h2 id="resource-history-title">
+                资源与系统记录
+              </h2>
+              <p>CPU、内存、磁盘、网络与进程历史</p>
+            </div>
+          </header>
+          <LoadChart :uuid="data.uuid" class="lnl-detail-chart" data-kind="resource" />
+        </section>
+        <section class="lnl-detail-chart-section mx-4" aria-labelledby="network-history-title">
+          <header class="lnl-detail-chart-heading">
+            <span class="lnl-detail-chart-index">02</span>
+            <div>
+              <h2 id="network-history-title">
+                网络质量记录
+              </h2>
+              <p>探测延迟、抖动与丢包趋势</p>
+            </div>
+          </header>
+          <PingChart :uuid="data.uuid" class="lnl-detail-chart" data-kind="ping" />
+        </section>
+      </template>
+    </div>
   </div>
 </template>
 

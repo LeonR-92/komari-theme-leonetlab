@@ -7,7 +7,7 @@
 <script setup lang="ts">
 import type { COBEOptions, Globe, Marker } from 'cobe'
 import type { ComponentPublicInstance } from 'vue'
-import type { ColorPalette } from '@/stores/app'
+import type { ColorPalette, EditorialAccent, UiStyle } from '@/stores/app'
 import type { NodeData } from '@/stores/nodes'
 import {
   useDocumentVisibility,
@@ -18,7 +18,7 @@ import {
 } from '@vueuse/core'
 import createGlobe from 'cobe'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { PALETTE_ACCENT_COLORS, PALETTE_THEME_COLORS, useAppStore } from '@/stores/app'
+import { EDITORIAL_ACCENT_COLORS, PALETTE_ACCENT_COLORS, PALETTE_THEME_COLORS, useAppStore } from '@/stores/app'
 import { useNodesStore } from '@/stores/nodes'
 import { getCoordByCode, getCountryCodeFromRegion } from '@/utils/geoHelper'
 import { getGlobeProbe } from '@/utils/globeIntroShared'
@@ -498,7 +498,34 @@ function mixRgb(base: RgbTuple, accent: RgbTuple, accentWeight: number): RgbTupl
   ]
 }
 
-function resolveGlobePalette(palette: ColorPalette, mode: 'light' | 'dark') {
+function resolveGlobePalette(
+  palette: ColorPalette,
+  mode: 'light' | 'dark',
+  uiStyle: UiStyle = 'observatory',
+  editorialAccent: EditorialAccent = 'terracotta',
+) {
+  if (uiStyle === 'editorial') {
+    const edAccent = hexToRgbTuple(EDITORIAL_ACCENT_COLORS[editorialAccent][mode].primary)
+    if (mode === 'dark') {
+      return {
+        dark: 0.88,
+        mapBrightness: 6.2,
+        mapBaseBrightness: 0.085,
+        baseColor: mixRgb([0.52, 0.495, 0.45], edAccent, 0.12),
+        markerColor: edAccent,
+        glowColor: mixRgb([0.25, 0.235, 0.21], edAccent, 0.16),
+      }
+    }
+    return {
+      dark: 0,
+      mapBrightness: 5.2,
+      mapBaseBrightness: 0.04,
+      baseColor: [0.968, 0.96, 0.941] as RgbTuple,
+      markerColor: edAccent,
+      glowColor: [0.941, 0.933, 0.902] as RgbTuple,
+    }
+  }
+
   const markerColor = hexToRgbTuple(PALETTE_ACCENT_COLORS[palette][mode].primary)
   const backgroundColor = hexToRgbTuple(PALETTE_THEME_COLORS[palette][mode])
   if (mode === 'dark') {
@@ -522,7 +549,12 @@ function resolveGlobePalette(palette: ColorPalette, mode: 'light' | 'dark') {
 }
 
 const themeColors = computed(() => {
-  return resolveGlobePalette(appStore.colorPalette, appStore.isDark ? 'dark' : 'light')
+  return resolveGlobePalette(
+    appStore.colorPalette,
+    appStore.isDark ? 'dark' : 'light',
+    appStore.uiStyle,
+    appStore.editorialAccent,
+  )
 })
 
 function buildInitialOptions(): COBEOptions {
@@ -809,7 +841,7 @@ function handleThemeTransitionEnd() {
 
 // Theme changes must update the existing WebGL instance in place. Recreating
 // cobe briefly detaches its canvas wrapper and desynchronizes the DOM flags.
-watch([() => appStore.isDark, () => appStore.colorPalette], () => {
+function updateGlobeAppearance() {
   if (!globe)
     return
   const colors = themeColors.value
@@ -824,7 +856,10 @@ watch([() => appStore.isDark, () => appStore.colorPalette], () => {
   triggerStaticRedrawWindow(900)
   updateGlobeFrame()
   syncRafState()
-})
+}
+
+watch([() => appStore.isDark, () => appStore.colorPalette], updateGlobeAppearance)
+watch([() => appStore.uiStyle, () => appStore.editorialAccent], updateGlobeAppearance)
 
 watch(
   [containerWidth, containerHeight, lowPowerProfile],
@@ -1167,6 +1202,8 @@ const offlineServers = computed(() => totalServers.value - onlineServers.value)
       interactive ? 'touch-none cursor-grab active:cursor-grabbing' : '',
     ]"
     :data-globe-palette="appStore.colorPalette"
+    :data-globe-style="appStore.uiStyle"
+    :data-globe-accent="appStore.editorialAccent"
     :data-globe-mode="appStore.isDark ? 'dark' : 'light'"
     :role="interactive ? 'region' : undefined"
     :aria-label="interactive ? '可拖动旋转的全球节点地球' : undefined"

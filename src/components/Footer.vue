@@ -1,14 +1,8 @@
 <script setup lang="ts">
 import type { VersionInfo } from '@/utils/api'
 import { computed, onMounted, ref } from 'vue'
-import VisitorInfoCard from '@/components/VisitorInfoCard.vue'
 import { useAppStore } from '@/stores/app'
 import { getSharedApi } from '@/utils/api'
-
-defineProps<{
-  introComplete: boolean
-  presentVisitor: boolean
-}>()
 
 const appStore = useAppStore()
 const buildVersion = __BUILD_VERSION__
@@ -32,11 +26,6 @@ onMounted(async () => {
 </script>
 
 <template>
-  <VisitorInfoCard
-    v-if="appStore.visitorInfoCardEnabled"
-    :intro-complete="introComplete"
-    :present-on-ready="presentVisitor"
-  />
   <footer class="lnl-footer max-w-[1680px] mx-auto" :class="{ 'has-visitor': appStore.visitorInfoCardEnabled }">
     <div class="lnl-footer-rule">
       <span>{{ appStore.brandFooterEyebrow }}</span><i />
