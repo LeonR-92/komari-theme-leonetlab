@@ -254,7 +254,7 @@ onUnmounted(() => {
   --route-cyan: var(--lnl-cyan);
   --route-surface: var(--lnl-surface-raised);
   position: fixed;
-  z-index: 120;
+  z-index: var(--lnl-z-admin-cover, 125);
   inset: 0;
   display: grid;
   place-items: center;

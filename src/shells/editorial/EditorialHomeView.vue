@@ -2,12 +2,13 @@
 import type { NodeData } from '@/stores/nodes'
 import { Icon } from '@iconify/vue'
 import { useDocumentVisibility, useIntervalFn, useNow } from '@vueuse/core'
-import { computed, defineAsyncComponent, nextTick, onActivated, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Empty } from '@/components/ui/empty'
 import { Input } from '@/components/ui/input'
+import { useAppearanceController } from '@/composables/useAppearanceController'
 import { useFinanceRates } from '@/composables/useFinanceRates'
 import { useMotionPreference } from '@/composables/useMotionPreference'
 import { useAppStore } from '@/stores/app'
@@ -27,6 +28,7 @@ const appStore = useAppStore()
 const nodesStore = useNodesStore()
 const router = useRouter()
 const { motionReduced } = useMotionPreference()
+const { closeAppearancePanel, shellMorphActive } = useAppearanceController()
 const { rates: exchangeRates, ensureFinanceRates } = useFinanceRates()
 const { now, pause: pauseClock, resume: resumeClock } = useNow({ interval: 60_000, controls: true })
 const documentVisibility = useDocumentVisibility()
@@ -38,8 +40,16 @@ const debouncedSearchText = ref('')
 const searchOpen = ref(false)
 const selectedPingNodeUuid = ref<string | null>(null)
 const pingDialogOpen = ref(false)
+const groupNavRef = ref<HTMLElement | null>(null)
+const groupIndicator = ref({ left: 0, width: 0, visible: false })
+const groupIndicatorStyle = computed(() => ({
+  transform: `translate3d(${groupIndicator.value.left}px, 0, 0)`,
+  width: `${groupIndicator.value.width}px`,
+  opacity: groupIndicator.value.visible ? 1 : 0,
+}))
 let pingDialogCleanupTimer: number | null = null
 let searchDebounceTimer: number | null = null
+let groupNavObserver: ResizeObserver | null = null
 
 const showEarth = computed(() => appStore.earthViewMode === 'earth' || appStore.earthViewMode === 'earth-stop')
 const showMaps = computed(() => appStore.earthViewMode === 'maps')
@@ -209,6 +219,7 @@ function handleNodeClick(node: NodeData) {
 }
 
 function handlePingClick(node: NodeData) {
+  closeAppearancePanel(false)
   if (pingDialogCleanupTimer !== null) {
     window.clearTimeout(pingDialogCleanupTimer)
     pingDialogCleanupTimer = null
@@ -216,6 +227,78 @@ function handlePingClick(node: NodeData) {
   selectedPingNodeUuid.value = node.uuid
   pingDialogOpen.value = true
 }
+
+function updateGroupIndicator(scrollIntoView = false) {
+  const nav = groupNavRef.value
+  if (!nav) {
+    groupIndicator.value = { left: 0, width: 0, visible: false }
+    return
+  }
+  const activeButton = Array.from(nav.querySelectorAll<HTMLButtonElement>('.ed-group-btn'))
+    .find(button => button.dataset.groupTab === appStore.nodeSelectedGroup)
+  if (!activeButton) {
+    groupIndicator.value = { left: 0, width: 0, visible: false }
+    return
+  }
+  groupIndicator.value = {
+    left: activeButton.offsetLeft,
+    width: activeButton.offsetWidth,
+    visible: activeButton.offsetWidth > 0,
+  }
+  if (scrollIntoView) {
+    activeButton.scrollIntoView({
+      behavior: motionReduced.value ? 'auto' : 'smooth',
+      inline: 'nearest',
+      block: 'nearest',
+    })
+  }
+}
+
+watch(
+  [() => appStore.nodeSelectedGroup, () => groups.value.map(g => g.name).join('|')],
+  async () => {
+    await nextTick()
+    updateGroupIndicator(true)
+  },
+  { flush: 'post' },
+)
+
+function clearSearch() {
+  searchText.value = ''
+  debouncedSearchText.value = ''
+  void nextTick(() => {
+    document.querySelector<HTMLInputElement>('#node-search')?.focus({ preventScroll: true })
+  })
+}
+
+function handleGlobalKeydown(event: KeyboardEvent) {
+  if (pingDialogOpen.value)
+    return
+  if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey)
+    return
+  const target = event.target instanceof HTMLElement ? event.target : null
+  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable))
+    return
+  if (document.querySelector('.lnl-ping-dialog[data-state="open"], #lnl-appearance-panel'))
+    return
+  event.preventDefault()
+  if (searchOpen.value) {
+    document.querySelector<HTMLInputElement>('#node-search')?.focus({ preventScroll: true })
+    return
+  }
+  toggleSearch()
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', handleGlobalKeydown)
+  void nextTick(() => updateGroupIndicator(false))
+  if (typeof ResizeObserver !== 'undefined' && groupNavRef.value) {
+    groupNavObserver = new ResizeObserver(() => {
+      updateGroupIndicator(false)
+    })
+    groupNavObserver.observe(groupNavRef.value)
+  }
+})
 
 function toggleSearch() {
   searchOpen.value = !searchOpen.value
@@ -263,6 +346,9 @@ onDeactivated(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleGlobalKeydown)
+  groupNavObserver?.disconnect()
+  groupNavObserver = null
   if (searchDebounceTimer !== null)
     window.clearTimeout(searchDebounceTimer)
   if (pingDialogCleanupTimer !== null)
@@ -275,7 +361,10 @@ onBeforeUnmount(() => {
     <!-- Editorial Hero -->
     <section
       class="ed-hero"
-      :class="{ 'is-single-col': !showVisualStage, 'is-hidden-copy': appStore.homeHeroLayout === 'hidden' }"
+      :class="[
+        `is-${appStore.homeHeroLayout}`,
+        { 'is-single-col': !showVisualStage, 'is-hidden-copy': appStore.homeHeroLayout === 'hidden' },
+      ]"
     >
       <div v-if="appStore.homeHeroLayout !== 'hidden'" class="ed-hero-copy">
         <span class="ed-eyebrow">{{ appStore.brandHeroKicker }}</span>
@@ -422,18 +511,20 @@ onBeforeUnmount(() => {
     <!-- Editorial Toolbar -->
     <section class="ed-nodes-section">
       <div class="ed-toolbar" data-vt="node-toolbar">
-        <nav class="ed-group-nav" aria-label="节点分组">
+        <nav ref="groupNavRef" class="ed-group-nav" aria-label="节点分组">
           <button
             v-for="group in groups"
             :key="group.name"
             type="button"
             class="ed-group-btn"
+            :data-group-tab="group.name"
             :class="{ 'is-active': appStore.nodeSelectedGroup === group.name }"
             :aria-pressed="appStore.nodeSelectedGroup === group.name"
             @click="appStore.nodeSelectedGroup = group.name"
           >
             {{ group.label }}
           </button>
+          <span class="ed-group-indicator" :style="groupIndicatorStyle" aria-hidden="true" />
         </nav>
 
         <div class="ed-toolbar-actions">
@@ -484,12 +575,22 @@ onBeforeUnmount(() => {
               id="node-search"
               v-model="searchText"
               name="node-search"
-              placeholder="搜索节点名称、地区或操作系统..."
+              placeholder="搜索节点名称、地区或操作系统（快捷键 /）..."
               :tabindex="searchOpen ? 0 : -1"
               :aria-hidden="!searchOpen"
               class="h-10 flex-1 border-0 bg-transparent px-2 text-sm shadow-none focus-visible:ring-0"
               @keydown="handleSearchKeydown"
             />
+            <button
+              v-if="searchText"
+              type="button"
+              class="ed-search-clear"
+              aria-label="清空搜索"
+              :tabindex="searchOpen ? 0 : -1"
+              @click="clearSearch"
+            >
+              <Icon icon="tabler:x" :width="13" :height="13" />
+            </button>
             <span class="ed-search-count">{{ nodeList.length }} / {{ groupNodeList.length }}</span>
           </div>
         </div>
@@ -500,7 +601,7 @@ onBeforeUnmount(() => {
         <TransitionGroup
           v-if="appStore.nodeViewMode === 'card'"
           key="card"
-          :appear="!motionReduced"
+          :appear="!motionReduced && !shellMorphActive"
           :css="!motionReduced"
           :move-class="MOBILE_NO_MOVE_CLASS"
           name="ed-cards"
@@ -508,9 +609,9 @@ onBeforeUnmount(() => {
           class="ed-cards-grid"
         >
           <div
-            v-for="(node, index) in nodeList"
+            v-for="node in nodeList"
             :key="node.uuid"
-            :data-vt-card="index < 6 ? index : undefined"
+            :data-vt-node-card="node.uuid"
             class="min-w-0"
           >
             <EditorialNodeCard
@@ -583,6 +684,22 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: clamp(28px, 3.6vw, 48px);
   padding: 16px 0 8px;
+}
+
+.ed-hero.is-compact {
+  padding: 8px 0 4px;
+}
+
+.ed-hero.is-standard {
+  padding: 24px 0 12px;
+}
+
+.ed-hero.is-compact .ed-hero-title {
+  font-size: clamp(30px, 3.6vw, 44px);
+}
+
+.ed-hero.is-standard .ed-hero-title {
+  font-size: clamp(34px, 4.2vw, 54px);
 }
 
 .ed-hero.is-single-col {
@@ -753,6 +870,13 @@ onBeforeUnmount(() => {
   gap: 4px;
   padding: 13px 15px;
   background: var(--ed-surface-raised);
+  transition: background-color 160ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ed-telemetry-cell:hover {
+    background: var(--ed-surface);
+  }
 }
 
 .ed-telemetry-cell span {
@@ -854,6 +978,7 @@ onBeforeUnmount(() => {
 }
 
 .ed-group-nav {
+  position: relative;
   display: flex;
   min-width: 0;
   flex: 1;
@@ -877,20 +1002,11 @@ onBeforeUnmount(() => {
   font-size: 14px;
   font-weight: 500;
   cursor: pointer;
-  transition: color 140ms ease;
+  transition: color 160ms ease;
 }
 
-.ed-group-btn::after {
-  content: '';
-  position: absolute;
-  right: 0;
-  bottom: -1px;
-  left: 0;
-  height: 2px;
-  background: var(--ed-accent);
-  transform: scaleX(0);
-  transform-origin: left;
-  transition: transform 240ms var(--ed-ease-snappy);
+.ed-group-btn:hover {
+  color: var(--ed-ink);
 }
 
 .ed-group-btn.is-active {
@@ -898,8 +1014,18 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-.ed-group-btn.is-active::after {
-  transform: scaleX(1);
+.ed-group-indicator {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--ed-accent);
+  pointer-events: none;
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 160ms ease;
 }
 
 .ed-toolbar-actions {
@@ -1071,6 +1197,32 @@ onBeforeUnmount(() => {
   transform: translate3d(0, -6px, 0);
 }
 
+.ed-search-clear {
+  display: inline-grid;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ed-surface-soft);
+  color: var(--ed-muted);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    transform 120ms var(--ed-ease-reveal);
+}
+
+.ed-search-clear:hover {
+  background: var(--ed-accent-tint);
+  color: var(--ed-accent);
+}
+
+.ed-search-clear:active {
+  transform: scale(0.9);
+}
+
 .ed-search-count {
   font: 500 11.5px/1 var(--font-mono);
   color: var(--ed-subtle);
@@ -1102,20 +1254,22 @@ onBeforeUnmount(() => {
   transform: translate3d(0, 10px, 0);
 }
 
-.ed-home.is-motion-reduced .ed-group-btn::after,
+.ed-home.is-motion-reduced .ed-group-indicator,
 .ed-home.is-motion-reduced .ed-view-switch-thumb,
 .ed-home.is-motion-reduced .ed-search-drawer,
 .ed-home.is-motion-reduced .ed-search-drawer-inner,
+.ed-home.is-motion-reduced .ed-search-clear,
 .ed-home.is-motion-reduced .ed-cards-enter-active,
 .ed-home.is-motion-reduced .ed-cards-leave-active {
   transition: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ed-group-btn::after,
+  .ed-group-indicator,
   .ed-view-switch-thumb,
   .ed-search-drawer,
   .ed-search-drawer-inner,
+  .ed-search-clear,
   .ed-icon-swap-enter-active,
   .ed-icon-swap-leave-active,
   .ed-view-swap-enter-active,

@@ -295,3 +295,20 @@ html.dark[data-ui-style='editorial'] .lnl-visitor.is-presenting .lnl-visitor-car
     left: max(20px, calc((100vw - 1520px) / 2 + 20px));
   }
 }
+
+html[data-ui-style='editorial'] .lnl-back-top {
+  border-color: var(--ed-line-strong);
+  background: var(--ed-surface-raised);
+  color: var(--ed-ink);
+  box-shadow: 0 8px 24px rgba(20, 20, 19, 0.1);
+}
+
+html.dark[data-ui-style='editorial'] .lnl-back-top {
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42);
+}
+
+html[data-ui-style='editorial'] .lnl-back-top:hover {
+  border-color: var(--ed-accent);
+  background: var(--ed-surface-soft);
+  color: var(--ed-accent);
+}

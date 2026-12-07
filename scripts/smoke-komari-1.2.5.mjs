@@ -1342,7 +1342,8 @@ const pingContentMotionAuditExpression = `new Promise((resolve) => {
       const toolbar = panel?.querySelector('.lnl-ping-toolbar');
       const probe = panel?.querySelector('.lnl-ping-probe');
       const chart = panel?.querySelector('.lnl-ping-chart');
-      if (toolbar && probe && chart) {
+      const canvas = chart?.querySelector('canvas');
+      if (toolbar && probe && chart && canvas) {
         clearInterval(contentTimer);
         const smoothingInfo = panel.querySelector('[aria-label="查看 Ping 平滑算法说明"]');
         const tooltipRoot = smoothingInfo?.closest('[data-slot="data-tooltip"]');

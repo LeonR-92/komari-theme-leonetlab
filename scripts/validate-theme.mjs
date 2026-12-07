@@ -44,6 +44,7 @@ const expectedSettingContract = {
   defaultThemeMode: ['select', 'system', 'system,light,dark'],
   defaultUiStyle: ['select', 'observatory', 'observatory,editorial'],
   defaultColorPalette: ['select', 'emerald', 'emerald,aurora,cobalt,amber,violet,crimson,glacier,graphite'],
+  defaultEditorialAccent: ['select', 'terracotta', 'terracotta,sage,slate'],
   defaultCursorStyle: ['select', 'halo', 'halo,native'],
   introAnimationEnabled: ['switch', false],
   earthViewMode: ['select', 'earth', 'earth,earth-stop,maps,cards,hide'],

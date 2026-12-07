@@ -123,9 +123,9 @@ watch(
       class="ed-list-rows"
     >
       <div
-        v-for="(node, index) in props.nodes"
+        v-for="node in props.nodes"
         :key="`${props.transitionKey ?? 'all'}:${node.uuid}`"
-        :data-vt-row="index < 6 ? index : undefined"
+        :data-vt-node-row="node.uuid"
         class="ed-list-row"
         :class="{ 'is-offline': !node.online }"
         role="link"
@@ -436,19 +436,42 @@ watch(
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
-  padding: 4px 8px;
+  padding: 4px 9px;
   border: 1px solid var(--ed-line);
   border-radius: 999px;
-  background: transparent;
+  background: var(--ed-surface-raised);
   color: var(--ed-ink);
   font: 500 11.5px/1.2 var(--font-mono);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease,
+    color 150ms ease,
+    transform 150ms var(--ed-ease-reveal);
 }
 
 .ed-row-ping-btn:hover {
   border-color: var(--ed-accent);
+  background: var(--ed-accent-tint);
   color: var(--ed-accent);
+}
+
+.ed-row-ping-btn:active {
+  transform: scale(0.96);
+}
+
+.ed-list-enter-active,
+.ed-list-leave-active {
+  transition:
+    opacity 220ms ease,
+    transform 260ms var(--ed-ease-reveal);
+}
+
+.ed-list-enter-from,
+.ed-list-leave-to {
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
 }
 
 .ed-row-ping-btn small {

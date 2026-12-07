@@ -253,8 +253,8 @@ onUnmounted(() => timers.forEach(timer => window.clearTimeout(timer)))
 .lnl-intro-bottom {
   position: absolute;
   z-index: 5;
-  right: max(22px, env(safe-area-inset-right));
-  left: max(22px, env(safe-area-inset-left));
+  right: max(22px, var(--lnl-safe-right, env(safe-area-inset-right, 0px)));
+  left: max(22px, var(--lnl-safe-left, env(safe-area-inset-left, 0px)));
   display: flex;
   justify-content: space-between;
   color: var(--intro-muted);
@@ -263,10 +263,10 @@ onUnmounted(() => timers.forEach(timer => window.clearTimeout(timer)))
 }
 
 .lnl-intro-top {
-  top: max(20px, env(safe-area-inset-top));
+  top: calc(var(--lnl-safe-top, env(safe-area-inset-top, 0px)) + 18px);
 }
 .lnl-intro-bottom {
-  bottom: max(17px, env(safe-area-inset-bottom));
+  bottom: calc(var(--lnl-safe-bottom, env(safe-area-inset-bottom, 0px)) + 14px);
   font-size: 8px;
 }
 
@@ -444,9 +444,9 @@ onUnmounted(() => timers.forEach(timer => window.clearTimeout(timer)))
 .lnl-intro-progress {
   position: absolute;
   z-index: 5;
-  right: max(24px, 7vw);
-  bottom: max(40px, calc(env(safe-area-inset-bottom) + 25px));
-  left: max(24px, 7vw);
+  right: max(24px, 7vw, var(--lnl-safe-right, env(safe-area-inset-right, 0px)));
+  bottom: calc(var(--lnl-safe-bottom, env(safe-area-inset-bottom, 0px)) + 34px);
+  left: max(24px, 7vw, var(--lnl-safe-left, env(safe-area-inset-left, 0px)));
   height: 1px;
   background: color-mix(in srgb, var(--intro-muted) 17%, transparent);
 }
@@ -462,8 +462,8 @@ onUnmounted(() => timers.forEach(timer => window.clearTimeout(timer)))
 .lnl-intro-skip {
   position: absolute;
   z-index: 8;
-  right: max(24px, env(safe-area-inset-right));
-  bottom: max(42px, calc(env(safe-area-inset-bottom) + 27px));
+  right: max(24px, var(--lnl-safe-right, env(safe-area-inset-right, 0px)));
+  bottom: calc(var(--lnl-safe-bottom, env(safe-area-inset-bottom, 0px)) + 36px);
   padding: 7px 10px;
   border: 1px solid color-mix(in srgb, var(--intro-accent) 24%, transparent);
   border-radius: var(--lnl-radius-control);

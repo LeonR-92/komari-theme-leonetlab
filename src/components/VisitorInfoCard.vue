@@ -665,10 +665,19 @@ onUnmounted(() => {
 .lnl-visitor {
   position: fixed;
   z-index: 30;
-  left: max(14px, env(safe-area-inset-left));
-  bottom: max(14px, env(safe-area-inset-bottom));
+  left: max(14px, var(--lnl-safe-left, env(safe-area-inset-left, 0px)));
+  bottom: max(14px, var(--lnl-safe-bottom, env(safe-area-inset-bottom, 0px)));
   display: flex;
-  max-width: min(680px, calc(100vw - 28px));
+  max-width: min(
+    680px,
+    calc(
+      100vw -
+        max(
+          28px,
+          var(--lnl-safe-left, env(safe-area-inset-left, 0px)) + var(--lnl-safe-right, env(safe-area-inset-right, 0px))
+        )
+    )
+  );
   justify-content: flex-start;
   transition:
     opacity 0.56s ease,
@@ -1017,7 +1026,7 @@ onUnmounted(() => {
 
 @media (max-width: 760px) {
   .lnl-visitor {
-    right: max(14px, env(safe-area-inset-right));
+    right: max(14px, var(--lnl-safe-right, env(safe-area-inset-right, 0px)));
     max-width: none;
   }
 

@@ -65,6 +65,49 @@ function writeStorageFlag(key: string, enabled: boolean): void {
   }
 }
 
+function normalizeStoredToken(raw: string): string {
+  const trimmed = raw.trim()
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      const parsed = JSON.parse(trimmed)
+      if (typeof parsed === 'string')
+        return parsed.trim()
+    }
+    catch {
+      return trimmed.slice(1, -1).trim()
+    }
+  }
+  return trimmed
+}
+
+function readStoredEnum<T extends string>(
+  key: string,
+  validator: (value: unknown) => value is T,
+): T | null {
+  try {
+    const raw = localStorage.getItem(key)
+    if (raw == null)
+      return null
+    const normalized = normalizeStoredToken(raw)
+    return validator(normalized) ? normalized : null
+  }
+  catch {
+    return null
+  }
+}
+
+function createEnumStorageSerializer<T extends string>(
+  validator: (value: unknown) => value is T,
+) {
+  return {
+    read: (raw: string): T | null => {
+      const normalized = normalizeStoredToken(raw)
+      return validator(normalized) ? normalized : null
+    },
+    write: (value: T | null): string => value == null ? 'null' : JSON.stringify(value),
+  }
+}
+
 export const PALETTE_THEME_COLORS: Record<ColorPalette, Record<'light' | 'dark', string>> = {
   emerald: { light: '#f4f8f5', dark: '#04100d' },
   aurora: { light: '#edf8f8', dark: '#061013' },
@@ -201,15 +244,41 @@ const useAppStore = defineStore('app', () => {
 
   // appearance 会被存储组件自动写入，不能仅凭它是否存在来判断访客是否
   // 手动选择过主题。单独的 override 标记只由页头切换操作写入。
-  const themeMode = useStorageAsync<ThemeMode>(THEME_MODE_STORAGE_KEY, 'system', localStorage)
+  // 同步读取 localStorage 初始值，避免首帧 Provider.vue 在微任务完成前闪回默认主题。
+  const themeMode = useStorageAsync<ThemeMode>(
+    THEME_MODE_STORAGE_KEY,
+    readStoredEnum(THEME_MODE_STORAGE_KEY, isValidThemeMode) ?? 'system',
+    localStorage,
+    { writeDefaults: false },
+  )
   const hasThemeModeOverride = ref(readStorageFlag(THEME_MODE_OVERRIDE_KEY))
-  const storedColorPalette = useStorageAsync<ColorPalette | null>(COLOR_PALETTE_STORAGE_KEY, null, localStorage)
+  const storedColorPalette = useStorageAsync<ColorPalette | null>(
+    COLOR_PALETTE_STORAGE_KEY,
+    readStoredEnum(COLOR_PALETTE_STORAGE_KEY, isValidColorPalette),
+    localStorage,
+    { writeDefaults: false, serializer: createEnumStorageSerializer(isValidColorPalette) },
+  )
   const hasColorPaletteOverride = ref(readStorageFlag(COLOR_PALETTE_OVERRIDE_KEY))
-  const storedUiStyle = useStorageAsync<UiStyle | null>(UI_STYLE_STORAGE_KEY, null, localStorage)
+  const storedUiStyle = useStorageAsync<UiStyle | null>(
+    UI_STYLE_STORAGE_KEY,
+    readStoredEnum(UI_STYLE_STORAGE_KEY, isValidUiStyle),
+    localStorage,
+    { writeDefaults: false, serializer: createEnumStorageSerializer(isValidUiStyle) },
+  )
   const hasUiStyleOverride = ref(readStorageFlag(UI_STYLE_OVERRIDE_KEY))
-  const storedEditorialAccent = useStorageAsync<EditorialAccent | null>(EDITORIAL_ACCENT_STORAGE_KEY, null, localStorage)
+  const storedEditorialAccent = useStorageAsync<EditorialAccent | null>(
+    EDITORIAL_ACCENT_STORAGE_KEY,
+    readStoredEnum(EDITORIAL_ACCENT_STORAGE_KEY, isValidEditorialAccent),
+    localStorage,
+    { writeDefaults: false, serializer: createEnumStorageSerializer(isValidEditorialAccent) },
+  )
   const hasEditorialAccentOverride = ref(readStorageFlag(EDITORIAL_ACCENT_OVERRIDE_KEY))
-  const storedCursorStyle = useStorageAsync<CursorStyle | null>(CURSOR_STYLE_STORAGE_KEY, null, localStorage)
+  const storedCursorStyle = useStorageAsync<CursorStyle | null>(
+    CURSOR_STYLE_STORAGE_KEY,
+    readStoredEnum(CURSOR_STYLE_STORAGE_KEY, isValidCursorStyle),
+    localStorage,
+    { writeDefaults: false, serializer: createEnumStorageSerializer(isValidCursorStyle) },
+  )
   const hasCursorStyleOverride = ref(readStorageFlag(CURSOR_STYLE_OVERRIDE_KEY))
   const storedBillingDisplayPeriod = useStorageAsync<BillingDisplayPeriod>(BILLING_PERIOD_STORAGE_KEY, 'monthly', localStorage)
   const lang = useStorageAsync<Lang>('language', 'zh-CN', localStorage)
@@ -506,6 +575,11 @@ const useAppStore = defineStore('app', () => {
     return isValidUiStyle(style) ? style : 'observatory'
   })
 
+  const defaultEditorialAccent = computed<EditorialAccent>(() => {
+    const accent = publicSettings.value?.theme_settings?.defaultEditorialAccent
+    return isValidEditorialAccent(accent) ? accent : 'terracotta'
+  })
+
   const defaultCursorStyle = computed<CursorStyle>(() => {
     const style = publicSettings.value?.theme_settings?.defaultCursorStyle
     return isValidCursorStyle(style) ? style : 'halo'
@@ -514,11 +588,15 @@ const useAppStore = defineStore('app', () => {
   const colorPalette = computed<ColorPalette>(() => {
     if (hasColorPaletteOverride.value && isValidColorPalette(storedColorPalette.value))
       return storedColorPalette.value
+    if (!publicSettings.value && isValidColorPalette(storedColorPalette.value))
+      return storedColorPalette.value
     return defaultColorPalette.value
   })
 
   const uiStyle = computed<UiStyle>(() => {
     if (hasUiStyleOverride.value && isValidUiStyle(storedUiStyle.value))
+      return storedUiStyle.value
+    if (!publicSettings.value && isValidUiStyle(storedUiStyle.value))
       return storedUiStyle.value
     return defaultUiStyle.value
   })
@@ -528,11 +606,15 @@ const useAppStore = defineStore('app', () => {
   const editorialAccent = computed<EditorialAccent>(() => {
     if (hasEditorialAccentOverride.value && isValidEditorialAccent(storedEditorialAccent.value))
       return storedEditorialAccent.value
-    return 'terracotta'
+    if (!publicSettings.value && isValidEditorialAccent(storedEditorialAccent.value))
+      return storedEditorialAccent.value
+    return defaultEditorialAccent.value
   })
 
   const cursorStyle = computed<CursorStyle>(() => {
     if (hasCursorStyleOverride.value && isValidCursorStyle(storedCursorStyle.value))
+      return storedCursorStyle.value
+    if (!publicSettings.value && isValidCursorStyle(storedCursorStyle.value))
       return storedCursorStyle.value
     return defaultCursorStyle.value
   })
@@ -551,6 +633,8 @@ const useAppStore = defineStore('app', () => {
       storedColorPalette.value = defaultColorPalette.value
     if (settings && !hasUiStyleOverride.value)
       storedUiStyle.value = defaultUiStyle.value
+    if (settings && !hasEditorialAccentOverride.value)
+      storedEditorialAccent.value = defaultEditorialAccent.value
     if (settings && !hasCursorStyleOverride.value)
       storedCursorStyle.value = defaultCursorStyle.value
   }, { immediate: true })
@@ -655,7 +739,7 @@ const useAppStore = defineStore('app', () => {
     themeMode.value = defaultThemeMode.value
     storedColorPalette.value = defaultColorPalette.value
     storedUiStyle.value = defaultUiStyle.value
-    storedEditorialAccent.value = 'terracotta'
+    storedEditorialAccent.value = defaultEditorialAccent.value
     storedCursorStyle.value = defaultCursorStyle.value
     storedViewMode.value = null
   }
@@ -678,6 +762,7 @@ const useAppStore = defineStore('app', () => {
     hasUiStyleOverride,
     isEditorial,
     editorialAccent,
+    defaultEditorialAccent,
     hasEditorialAccentOverride,
     cursorStyle,
     defaultCursorStyle,

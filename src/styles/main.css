@@ -67,44 +67,6 @@ html.lnl-shell-morphing [data-vt='detail-header'] {
   view-transition-name: lnl-detail-header;
 }
 
-html.lnl-shell-morphing [data-vt-card='0'] {
-  view-transition-name: lnl-node-card-0;
-}
-html.lnl-shell-morphing [data-vt-card='1'] {
-  view-transition-name: lnl-node-card-1;
-}
-html.lnl-shell-morphing [data-vt-card='2'] {
-  view-transition-name: lnl-node-card-2;
-}
-html.lnl-shell-morphing [data-vt-card='3'] {
-  view-transition-name: lnl-node-card-3;
-}
-html.lnl-shell-morphing [data-vt-card='4'] {
-  view-transition-name: lnl-node-card-4;
-}
-html.lnl-shell-morphing [data-vt-card='5'] {
-  view-transition-name: lnl-node-card-5;
-}
-
-html.lnl-shell-morphing [data-vt-row='0'] {
-  view-transition-name: lnl-node-row-0;
-}
-html.lnl-shell-morphing [data-vt-row='1'] {
-  view-transition-name: lnl-node-row-1;
-}
-html.lnl-shell-morphing [data-vt-row='2'] {
-  view-transition-name: lnl-node-row-2;
-}
-html.lnl-shell-morphing [data-vt-row='3'] {
-  view-transition-name: lnl-node-row-3;
-}
-html.lnl-shell-morphing [data-vt-row='4'] {
-  view-transition-name: lnl-node-row-4;
-}
-html.lnl-shell-morphing [data-vt-row='5'] {
-  view-transition-name: lnl-node-row-5;
-}
-
 html.lnl-shell-morphing #lnl-appearance-panel {
   view-transition-name: lnl-appearance-panel;
 }
@@ -125,22 +87,63 @@ html.lnl-shell-morphing::view-transition-group(lnl-appearance-trigger),
 html.lnl-shell-morphing::view-transition-group(lnl-globe-stage),
 html.lnl-shell-morphing::view-transition-group(lnl-node-toolbar),
 html.lnl-shell-morphing::view-transition-group(lnl-detail-header),
-html.lnl-shell-morphing::view-transition-group(lnl-appearance-panel),
+html.lnl-shell-morphing::view-transition-group(lnl-appearance-panel) {
+  z-index: 20;
+  animation-duration: 500ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 html.lnl-shell-morphing::view-transition-group(lnl-node-card-0),
 html.lnl-shell-morphing::view-transition-group(lnl-node-card-1),
 html.lnl-shell-morphing::view-transition-group(lnl-node-card-2),
 html.lnl-shell-morphing::view-transition-group(lnl-node-card-3),
 html.lnl-shell-morphing::view-transition-group(lnl-node-card-4),
 html.lnl-shell-morphing::view-transition-group(lnl-node-card-5),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-6),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-7),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-8),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-9),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-10),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-11),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-12),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-13),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-14),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-15),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-16),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-17),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-18),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-19),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-20),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-21),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-22),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-23),
 html.lnl-shell-morphing::view-transition-group(lnl-node-row-0),
 html.lnl-shell-morphing::view-transition-group(lnl-node-row-1),
 html.lnl-shell-morphing::view-transition-group(lnl-node-row-2),
 html.lnl-shell-morphing::view-transition-group(lnl-node-row-3),
 html.lnl-shell-morphing::view-transition-group(lnl-node-row-4),
-html.lnl-shell-morphing::view-transition-group(lnl-node-row-5) {
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-5),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-6),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-7),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-8),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-9),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-10),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-11),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-12),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-13),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-14),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-15),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-16),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-17),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-18),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-19),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-20),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-21),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-22),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-23) {
   z-index: 20;
-  animation-duration: 540ms;
-  animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+  animation-duration: 460ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 html.lnl-shell-morphing::view-transition-old(lnl-node-card-0),
@@ -155,6 +158,42 @@ html.lnl-shell-morphing::view-transition-old(lnl-node-card-4),
 html.lnl-shell-morphing::view-transition-new(lnl-node-card-4),
 html.lnl-shell-morphing::view-transition-old(lnl-node-card-5),
 html.lnl-shell-morphing::view-transition-new(lnl-node-card-5),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-6),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-6),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-7),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-7),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-8),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-8),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-9),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-9),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-10),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-10),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-11),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-11),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-12),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-12),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-13),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-13),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-14),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-14),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-15),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-15),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-16),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-16),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-17),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-17),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-18),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-18),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-19),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-19),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-20),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-20),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-21),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-21),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-22),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-22),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-23),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-23),
 html.lnl-shell-morphing::view-transition-old(lnl-node-row-0),
 html.lnl-shell-morphing::view-transition-new(lnl-node-row-0),
 html.lnl-shell-morphing::view-transition-old(lnl-node-row-1),
@@ -166,7 +205,43 @@ html.lnl-shell-morphing::view-transition-new(lnl-node-row-3),
 html.lnl-shell-morphing::view-transition-old(lnl-node-row-4),
 html.lnl-shell-morphing::view-transition-new(lnl-node-row-4),
 html.lnl-shell-morphing::view-transition-old(lnl-node-row-5),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-5) {
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-5),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-6),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-6),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-7),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-7),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-8),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-8),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-9),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-9),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-10),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-10),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-11),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-11),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-12),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-12),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-13),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-13),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-14),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-14),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-15),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-15),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-16),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-16),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-17),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-17),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-18),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-18),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-19),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-19),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-20),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-20),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-21),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-21),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-22),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-22),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-23),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-23) {
   height: 100%;
   overflow: clip;
 }
@@ -244,6 +319,21 @@ html.lnl-shell-morphing body *::after {
   --lnl-motion-emphasis: 560ms;
   --lnl-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --lnl-ease-emphasis: cubic-bezier(0.16, 1, 0.3, 1);
+  --lnl-z-header: 40;
+  --lnl-z-floating: 45;
+  --lnl-z-popover: 70;
+  --lnl-z-dialog: 95;
+  --lnl-z-transition: 105;
+  --lnl-z-intro: 110;
+  --lnl-z-globe-flight: 115;
+  --lnl-z-admin-cover: 125;
+  --lnl-z-tooltip: 160;
+  --lnl-z-dropdown: 180;
+  --lnl-z-cursor: 2147483000;
+  --lnl-safe-top: env(safe-area-inset-top, 0px);
+  --lnl-safe-right: env(safe-area-inset-right, 0px);
+  --lnl-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --lnl-safe-left: env(safe-area-inset-left, 0px);
 }
 
 .dark {
@@ -817,6 +907,8 @@ a {
   z-index: 1;
   width: 100%;
   min-height: calc(100svh - 137px);
+  padding-right: var(--lnl-safe-right);
+  padding-left: var(--lnl-safe-left);
 }
 
 /* v1.2.8 单实例地球：dashboard 槽位复刻 .node-earth-globe 非 intro 尺寸
@@ -902,6 +994,7 @@ a {
   position: sticky;
   z-index: 40;
   top: 0;
+  padding-top: var(--lnl-safe-top);
   border-bottom: 1px solid transparent;
   transition:
     background-color 0.3s ease,
@@ -919,7 +1012,8 @@ a {
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 28px;
-  padding: max(12px, env(safe-area-inset-top)) clamp(16px, 3vw, 44px) 12px;
+  padding: 12px max(clamp(16px, 3vw, 44px), var(--lnl-safe-right)) 12px
+    max(clamp(16px, 3vw, 44px), var(--lnl-safe-left));
 }
 .lnl-identity {
   min-width: 0;
@@ -1430,17 +1524,18 @@ a {
 .lnl-footer {
   position: relative;
   z-index: 1;
-  padding: 64px clamp(16px, 2.25vw, 36px) max(28px, env(safe-area-inset-bottom));
+  padding: 64px max(clamp(16px, 2.25vw, 36px), var(--lnl-safe-right)) max(28px, calc(var(--lnl-safe-bottom) + 18px))
+    max(clamp(16px, 2.25vw, 36px), var(--lnl-safe-left));
   color: var(--muted-foreground);
 }
 .lnl-footer.has-visitor {
-  padding-bottom: max(106px, calc(env(safe-area-inset-bottom) + 86px));
+  padding-bottom: max(106px, calc(var(--lnl-safe-bottom) + 86px));
 }
 
 @media (min-width: 761px) {
   .lnl-back-top {
-    right: max(14px, env(safe-area-inset-right)) !important;
-    bottom: max(14px, env(safe-area-inset-bottom)) !important;
+    right: max(14px, var(--lnl-safe-right)) !important;
+    bottom: max(14px, var(--lnl-safe-bottom)) !important;
   }
 }
 
@@ -1535,7 +1630,7 @@ a {
     min-height: 64px;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 12px;
-    padding-inline: 16px;
+    padding: 10px max(16px, var(--lnl-safe-right)) 10px max(16px, var(--lnl-safe-left));
   }
   .lnl-header-state {
     display: none;
@@ -1552,15 +1647,19 @@ a {
     flex-basis: 40px;
   }
   .lnl-back-top {
-    right: max(14px, env(safe-area-inset-right)) !important;
-    bottom: max(80px, calc(env(safe-area-inset-bottom) + 72px)) !important;
+    right: max(14px, var(--lnl-safe-right)) !important;
+    bottom: max(18px, calc(var(--lnl-safe-bottom) + 14px)) !important;
     transition:
       bottom 0.42s cubic-bezier(0.22, 1, 0.36, 1),
       color 0.2s ease,
-      background-color 0.2s ease !important;
+      background-color 0.2s ease,
+      transform 0.16s ease !important;
+  }
+  body:has(.lnl-visitor) .lnl-back-top {
+    bottom: max(80px, calc(var(--lnl-safe-bottom) + 72px)) !important;
   }
   body:has(.lnl-visitor.is-presenting, .lnl-visitor.is-expanded) .lnl-back-top {
-    bottom: max(280px, calc(env(safe-area-inset-bottom) + 272px)) !important;
+    bottom: max(280px, calc(var(--lnl-safe-bottom) + 272px)) !important;
   }
   .lnl-dashboard-head {
     grid-template-columns: 1fr;
@@ -1756,8 +1855,9 @@ a {
 
 @media (max-width: 640px) {
   .lnl-ping-dialog {
-    width: calc(100vw - 12px);
-    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 12px);
+    top: calc(50% + (var(--lnl-safe-top) - var(--lnl-safe-bottom)) / 2) !important;
+    width: calc(100vw - max(12px, var(--lnl-safe-left)) - max(12px, var(--lnl-safe-right)));
+    max-height: calc(100dvh - var(--lnl-safe-top) - var(--lnl-safe-bottom) - 20px);
   }
 
   .lnl-ping-dialog-head {
@@ -1772,7 +1872,7 @@ a {
   }
 
   .lnl-ping-dialog-body {
-    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 68px);
+    max-height: calc(100dvh - var(--lnl-safe-top) - var(--lnl-safe-bottom) - 76px);
     overscroll-behavior: contain;
     padding: 4px;
   }
@@ -1783,6 +1883,19 @@ a {
     top: 4px;
     right: 4px;
   }
+}
+
+[data-sonner-toaster][data-y-position='top'] {
+  top: calc(var(--lnl-safe-top) + 12px) !important;
+}
+
+button,
+[role='link'],
+.node-card,
+.lnl-node-row,
+.ed-node-card,
+.ed-list-row {
+  -webkit-tap-highlight-color: transparent;
 }
 
 @media (prefers-reduced-motion: reduce) {

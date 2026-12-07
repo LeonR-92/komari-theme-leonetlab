@@ -6,17 +6,17 @@
   </a>
 </p>
 
-A dual-shell responsive observatory theme for [Komari](https://github.com/komari-monitor/komari), derived from [Komari Emerald](https://github.com/Tokinx/komari-theme-emerald). Switch live between the **Observatory (`观测台`)** telemetry workspace and the **Warm Paper Editorial (`暖纸志`)** UI—featuring self-hosted **Google Sans Flex** + **JetBrains Mono** typography, a continuous draggable COBE globe, live GPU and Traffic Ledger telemetry, adaptive multi-day Ping charts, dynamic site-owned PWA installation, and cohesive admin handoff transitions.
+A dual-shell responsive observatory theme for [Komari](https://github.com/komari-monitor/komari), derived from [Komari Emerald](https://github.com/Tokinx/komari-theme-emerald). Switch seamlessly between two independent UI designs—**Observatory (`观测台`)** telemetry workspace and **Warm Paper Editorial (`暖纸志`)**—with continuous COBE globe migration, Google Sans Flex + JetBrains Mono typography, live GPU and Traffic Ledger telemetry, adaptive Ping charts, dynamic site-owned PWA installation, and mobile status-bar / PWA safe-area support.
 
 Version: `1.7.0` · Primary target: Komari `1.6.2`
 
 ## Features
 
-- **Dual-Shell Architecture (`observatory` ↔ `editorial`)**: Morph live from the appearance popover with View Transition shared elements and zero WebGL canvas teardown, or configure `defaultUiStyle` in Komari managed settings (`48` settings) alongside eight Observatory palettes and three Editorial paper-ink accents (`terracotta`, `sage`, `slate`)
-- **Responsive Node Telemetry**: Cards and lists covering CPU, memory, swap, disk, Traffic Ledger reset cycles, uptime, billing, expiry, and Ping quality bars
+- **Dual-Shell Architecture (`observatory` ↔ `editorial`)**: Switch live between two complete UI designs with View Transition shared elements and zero WebGL canvas teardown, or configure `defaultUiStyle` and `defaultEditorialAccent` in Komari managed settings (`49` settings) alongside eight Observatory palettes (`defaultColorPalette`) and three Editorial paper-ink accents (`terracotta`, `sage`, `slate`)
+- **Responsive Node Telemetry**: Cards and lists covering CPU, memory, swap, disk, Traffic Ledger reset cycles, uptime, billing, expiry, and Ping latency + packet-loss quality bars
 - **Interactive Globe & Analytics**: Draggable COBE globe with regional telemetry overlays, optional multi-GPU/process/connection charts, and compact Ping probe cards with bottom packet-loss bars and `丢包` tooltip badges
 - **Adaptive Long-Window Timelines**: `1h`–`30d` Ping and resource timeline cadence resolution preserving real outages without blank rollup gaps
-- **Cohesive Motion & Accessibility**: First-visit intro handoff & on-demand replay, continuous cross-shell visitor scan, smooth admin console transition, ultrawide container alignment, and full reduced-motion support (`disablePageAnimation` / `prefers-reduced-motion`)
+- **Cohesive Motion & Mobile PWA Polish**: First-visit intro handoff & replay, continuous cross-shell visitor scan, smooth admin handoff, `/` search shortcut & inline clear, ultrawide container alignment, mobile status-bar & standalone PWA safe-area insets, and full reduced-motion support (`disablePageAnimation` / `prefers-reduced-motion`)
 - **Site-Owned PWA & Compatibility**: Automatic `/favicon.ico` / custom logo manifest & `apple-touch-icon` inheritance, Go zero-time guarding, safe URL sanitization, and legacy `Client[]` through Komari `1.6.2` compatibility
 
 ## Installation

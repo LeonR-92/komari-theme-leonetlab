@@ -84,13 +84,14 @@ onBeforeUnmount(() => {
 <style scoped>
 .ed-footer {
   margin-top: 40px;
+  padding-bottom: var(--lnl-safe-bottom, env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--ed-line);
   background: var(--ed-surface-soft);
   color: var(--ed-muted);
 }
 
 .ed-footer.has-visitor {
-  padding-bottom: max(84px, calc(env(safe-area-inset-bottom) + 64px));
+  padding-bottom: max(84px, calc(var(--lnl-safe-bottom, env(safe-area-inset-bottom, 0px)) + 64px));
 }
 
 .ed-footer-inner {
@@ -99,13 +100,15 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px 24px;
-  padding: 24px clamp(16px, 2.6vw, 36px);
+  padding: 24px max(clamp(16px, 2.6vw, 36px), var(--lnl-safe-right, env(safe-area-inset-right, 0px))) 24px
+    max(clamp(16px, 2.6vw, 36px), var(--lnl-safe-left, env(safe-area-inset-left, 0px)));
   font-size: 12.5px;
 }
 
 @media (max-width: 640px) {
   .ed-footer-inner {
-    padding: 20px 14px;
+    padding: 20px max(14px, var(--lnl-safe-right, env(safe-area-inset-right, 0px))) 20px
+      max(14px, var(--lnl-safe-left, env(safe-area-inset-left, 0px)));
   }
 }
 

@@ -3,6 +3,7 @@ import type { NodeData } from '@/stores/nodes'
 import { Icon } from '@iconify/vue'
 import { computed, watch } from 'vue'
 import BillingPeriodPicker from '@/components/BillingPeriodPicker.vue'
+import { DataTooltip } from '@/components/ui/data-tooltip'
 import { useFinanceRates } from '@/composables/useFinanceRates'
 import { useMotionPreference } from '@/composables/useMotionPreference'
 import { useNodePingDisplay } from '@/composables/useNodePingDisplay'
@@ -88,6 +89,7 @@ const trafficDisplay = computed(() => `${formatBytes(trafficUsed.value)}/${hasTr
 
 const {
   latencyRenderBars,
+  lossRenderBars,
   latencyDisplay,
   lossDisplay,
 } = useNodePingDisplay(() => props.node.uuid, {
@@ -235,34 +237,61 @@ function toneClass(status: string): string {
         </div>
       </div>
 
-      <button
-        type="button"
-        class="ed-card-ping"
-        data-node-ping-panel="latency"
-        :aria-label="`查看 ${props.node.name} Ping 详情`"
-        @click.stop="emit('pingClick', props.node)"
-      >
-        <div class="ed-ping-summary">
-          <span class="ed-ping-title">网络质量</span>
-          <span class="ed-ping-figures">
-            <b>{{ latencyDisplay }}</b>
-            <small>丢包 {{ lossDisplay }}</small>
-          </span>
-        </div>
-        <div
-          class="ed-ping-bars"
-          :style="{ gridTemplateColumns: `repeat(${latencyRenderBars.length}, minmax(0, 1fr))` }"
-          aria-hidden="true"
+      <div class="ed-card-quality">
+        <button
+          type="button"
+          class="ed-card-ping"
+          data-node-ping-panel="latency"
+          :aria-label="`延迟${latencyDisplay}，查看 ${props.node.name} Ping 详情`"
+          @click.stop="emit('pingClick', props.node)"
         >
-          <span
-            v-for="bar in latencyRenderBars"
-            :key="bar.key"
-            class="ed-ping-bar"
-            data-node-ping-bar="latency"
-            :class="bar.className"
-          />
-        </div>
-      </button>
+          <span class="ed-ping-meta">
+            <span class="ed-ping-title">延迟</span>
+            <b class="ed-ping-value">{{ latencyDisplay }}</b>
+          </span>
+          <div
+            class="ed-ping-bars"
+            :style="{ gridTemplateColumns: `repeat(${latencyRenderBars.length}, minmax(0, 1fr))` }"
+          >
+            <DataTooltip
+              v-for="bar in latencyRenderBars"
+              :key="bar.key"
+              placement="top"
+              :content="bar.tooltip"
+              class="block h-full min-w-0 w-full"
+            >
+              <span data-node-ping-bar class="ed-ping-bar" :class="bar.className" />
+            </DataTooltip>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          class="ed-card-ping"
+          data-node-ping-panel="loss"
+          :aria-label="`丢包${lossDisplay}，查看 ${props.node.name} Ping 详情`"
+          @click.stop="emit('pingClick', props.node)"
+        >
+          <span class="ed-ping-meta">
+            <span class="ed-ping-title">丢包</span>
+            <b class="ed-ping-value">{{ lossDisplay }}</b>
+          </span>
+          <div
+            class="ed-ping-bars"
+            :style="{ gridTemplateColumns: `repeat(${lossRenderBars.length}, minmax(0, 1fr))` }"
+          >
+            <DataTooltip
+              v-for="bar in lossRenderBars"
+              :key="bar.key"
+              placement="top"
+              :content="bar.tooltip"
+              class="block h-full min-w-0 w-full"
+            >
+              <span data-node-ping-bar class="ed-ping-bar" :class="bar.className" />
+            </DataTooltip>
+          </div>
+        </button>
+      </div>
 
       <div v-if="customTags.length" class="ed-card-tags">
         <span v-for="tag in customTags" :key="tag">{{ tag }}</span>
@@ -309,6 +338,10 @@ function toneClass(status: string): string {
     box-shadow: var(--ed-ring-card-hover, 0 0 0 1px var(--ed-line-strong));
     transform: translate3d(0, -2px, 0);
   }
+}
+
+.ed-node-card:active {
+  transform: scale(0.992);
 }
 
 .ed-node-card:focus-visible {
@@ -521,65 +554,92 @@ function toneClass(status: string): string {
   min-width: 0;
 }
 
-.ed-card-ping {
-  display: flex;
-  width: 100%;
-  flex-direction: column;
-  gap: 6px;
+.ed-card-quality {
+  display: grid;
+  gap: 5px;
   padding: 8px 10px;
   border: 1px solid var(--ed-line);
   border-radius: 10px;
   background: var(--ed-surface-soft);
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease;
+}
+
+.ed-card-quality:hover {
+  border-color: color-mix(in srgb, var(--ed-accent) 44%, var(--ed-line-strong));
+  background: color-mix(in srgb, var(--ed-accent) 5%, var(--ed-surface-soft));
+}
+
+.ed-card-ping {
+  display: grid;
+  grid-template-columns: minmax(78px, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
   color: var(--ed-ink);
   text-align: left;
   cursor: pointer;
-  transition:
-    border-color 140ms ease,
-    background-color 140ms ease;
 }
 
-.ed-card-ping:hover {
-  border-color: var(--ed-accent);
-  background: color-mix(in srgb, var(--ed-accent) 6%, var(--ed-surface-soft));
+.ed-card-ping + .ed-card-ping {
+  padding-top: 6px;
+  border-top: 1px dashed color-mix(in srgb, var(--ed-line-strong) 72%, transparent);
 }
 
-.ed-ping-summary {
-  display: flex;
+.ed-card-ping:focus-visible {
+  outline: 2px solid var(--ed-accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.ed-ping-meta {
+  display: inline-flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
-  font-size: 11.5px;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
 }
 
 .ed-ping-title {
   color: var(--ed-muted);
+  font-size: 11px;
   font-weight: 500;
 }
 
-.ed-ping-figures {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 8px;
-  font-variant-numeric: tabular-nums;
+.ed-ping-value {
+  color: var(--ed-ink);
+  font: 600 11px/1 var(--font-mono);
+  transition: color 140ms ease;
 }
 
-.ed-ping-figures b {
-  font: 600 11.5px/1 var(--font-mono);
-}
-
-.ed-ping-figures small {
-  color: var(--ed-subtle);
-  font: 400 11px/1 var(--font-mono);
+.ed-card-ping:hover .ed-ping-value {
+  color: var(--ed-accent-deep, var(--ed-accent));
 }
 
 .ed-ping-bars {
   display: grid;
-  gap: 4px;
+  height: 7px;
+  min-width: 0;
+  gap: 3px;
+  align-items: stretch;
 }
 
-.ed-ping-bar {
-  height: 5px;
+.ed-card-ping [data-node-ping-bar] {
+  display: block;
+  width: 100%;
+  min-width: 2px;
+  height: 100%;
   border-radius: 999px;
+  transform-origin: center;
+  transition: transform 160ms var(--ed-ease-reveal);
+}
+
+.ed-card-ping :deep([data-node-ping-bar]:hover) {
+  transform: scaleY(1.3);
 }
 
 .ed-card-tags {
@@ -630,7 +690,8 @@ function toneClass(status: string): string {
 
 .ed-node-card.is-motion-reduced,
 .ed-node-card.is-motion-reduced .ed-metric-bar > span,
-.ed-node-card.is-motion-reduced .ed-card-ping {
+.ed-node-card.is-motion-reduced .ed-card-quality,
+.ed-node-card.is-motion-reduced .ed-ping-bar {
   transition: none;
   transform: none;
 }
@@ -638,7 +699,8 @@ function toneClass(status: string): string {
 @media (prefers-reduced-motion: reduce) {
   .ed-node-card,
   .ed-metric-bar > span,
-  .ed-card-ping {
+  .ed-card-quality,
+  .ed-ping-bar {
     transition: none;
     transform: none;
   }

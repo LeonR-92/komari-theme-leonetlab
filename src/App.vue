@@ -787,7 +787,7 @@ onUnmounted(() => {
    cover and dashboard; only this compositor layer changes geometry. */
 #lnl-globe-flight-shell {
   position: fixed;
-  z-index: 110;
+  z-index: var(--lnl-z-globe-flight, 115);
   pointer-events: none;
   transform-origin: top left;
 }

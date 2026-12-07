@@ -77,6 +77,8 @@
         inset: 0;
         display: grid;
         place-items: center;
+        padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
+          env(safe-area-inset-left, 0px);
         background: #f5f8f7;
         color: #173029;
         font:
@@ -146,11 +148,19 @@
       html[data-ui-style='editorial'] #lnl-boot-fallback {
         background: #faf9f5;
         color: #141413;
-        font-family: Georgia, 'Songti SC', 'Noto Serif SC', serif;
+        font-family:
+          'Google Sans Flex Variable', 'Google Sans Flex', 'PingFang SC', 'HarmonyOS Sans SC', 'Noto Sans SC',
+          'Microsoft YaHei UI', system-ui, sans-serif;
       }
       html[data-ui-style='editorial'] #lnl-boot-fallback i {
         border-color: rgba(20, 20, 19, 0.14);
         border-top-color: #d97757;
+      }
+      html[data-ui-style='editorial'][data-editorial-accent='sage'] #lnl-boot-fallback i {
+        border-top-color: #6e8b6b;
+      }
+      html[data-ui-style='editorial'][data-editorial-accent='slate'] #lnl-boot-fallback i {
+        border-top-color: #5c86b4;
       }
       html.dark[data-ui-style='editorial'] #lnl-boot-fallback {
         background: #141413;
@@ -159,6 +169,12 @@
       html.dark[data-ui-style='editorial'] #lnl-boot-fallback i {
         border-color: rgba(244, 242, 236, 0.16);
         border-top-color: #e38a6c;
+      }
+      html.dark[data-ui-style='editorial'][data-editorial-accent='sage'] #lnl-boot-fallback i {
+        border-top-color: #84a881;
+      }
+      html.dark[data-ui-style='editorial'][data-editorial-accent='slate'] #lnl-boot-fallback i {
+        border-top-color: #7aa5d4;
       }
     </style>
   </head>

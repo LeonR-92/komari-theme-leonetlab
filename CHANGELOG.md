@@ -1,23 +1,23 @@
 # Changelog
 
-## 1.7.0 — 2026-12-03
+## 1.7.0 — 2026-12-07
 
 - **Dual-Shell Architecture (`observatory` 观测台 ↔ `editorial` 暖纸志)**:
-  - Introduced the independent **Warm Paper Editorial (`暖纸志`)** shell (`src/shells/editorial/`, `src/styles/editorial.css`) featuring warm paper `#FAF9F5` / `#141413` surfaces, three paper-ink accents (`terracotta`, `sage`, `slate`), unboxed architectural COBE globe framing, integrated 3×2 hero summary grid, warm contrast notice band, tabular horizontal-bar node cards, research-index node list, and print-palette ECharts themes.
-  - Added Komari managed setting #48 (`defaultUiStyle`) and live style switching inside `<AppearancePopover>` with lazy shell chunk preloading, View Transition card/row/radial background morphing (`lnl-shell-morphing`), and zero-recreation COBE WebGL `<canvas>` continuity (`#lnl-globe-parking` & `#lnl-globe-editorial-slot`).
+  - Introduced the independent **Warm Paper Editorial (`暖纸志`)** shell (`src/shells/editorial/`, `src/styles/editorial.css`) featuring warm paper `#FAF9F5` / `#141413` surfaces, three paper-ink accents (`terracotta`, `sage`, `slate`), unboxed architectural COBE globe framing, integrated 3×2 hero summary grid, warm contrast notice band, tabular horizontal-bar node cards with 10-bar latency & packet-loss panels, research-index node list, and print-palette ECharts themes.
+  - Added Komari managed settings #48 (`defaultUiStyle`) and #49 (`defaultEditorialAccent`), clarified `defaultColorPalette` (`默认观测台配色`), and synchronized initial `localStorage` hydration (`readStoredEnum`, `writeDefaults: false`) alongside `index.html` boot fallback tokens to eliminate pre-hydration cold-boot flash.
+  - Built live style switching inside `<AppearancePopover>` with lazy shell chunk preloading, dynamic UUID-matched View Transition pairing across up to 24 visible node cards/rows (`MAX_VT_NODE_SLOTS = 24`), `540ms` radial `clip-path` background morphing (`lnl-shell-morphing`), and zero-recreation COBE WebGL `<canvas>` continuity (`#lnl-globe-parking` & `#lnl-globe-editorial-slot`).
 - **Google Sans Flex & JetBrains Mono Typography**:
-  - Replaced mixed Latin/CJK fonts with self-hosted **Google Sans Flex Variable** (`@fontsource-variable/google-sans-flex`, lightweight Latin subset) paired with **JetBrains Mono Variable** and crisp Chinese sans fallbacks (`PingFang SC`, `HarmonyOS Sans SC`, `Noto Sans SC`, `Microsoft YaHei UI`).
-- **Cohesive Interactive Transitions & Replay**:
+  - Unified typography across both shells with self-hosted **Google Sans Flex Variable** (`@fontsource-variable/google-sans-flex`) paired with **JetBrains Mono Variable** and crisp Chinese sans fallbacks (`PingFang SC`, `HarmonyOS Sans SC`, `Noto Sans SC`, `Microsoft YaHei UI`).
+- **Cohesive Interactive Transitions, Stacking & Search Polish**:
   - Upgraded the `/admin` console click transition across both shells (`Header.vue` and `EditorialHeader.vue`) with origin-aware reveal choreography, dynamic site logo emblem badge, rotating compass ring, staggered copy reveal, hairline track progress, `pageshow` bfcache cleanup, and `prefers-reduced-motion` bypass.
-  - Unified toolbar micro-interactions (sliding segmented view switches, smooth collapsible `.ed-search-drawer`, `out-in` card/list transitions, icon swaps) and promoted global `.lnl-ping-dialog` header/badge styles (`src/styles/main.css`) so Editorial Ping modals never clip.
-  - Enabled cached first-visit intro playback in non-PWA browsers, native warm-paper `.lnl-intro.is-editorial` styling (`LoadingCover.vue`), and an on-demand **"重播开场"** control inside `<AppearancePopover>`.
-- **Brand Identity & Jank-Free Site-Owned PWA Sync**:
-  - Designed the dual-mode geometric `LA` monogram (`BrandMark.vue` + refreshed `public/favicon.ico` and `public/icons/pwa-*.png`) alongside `brandLogoUrl` -> `/favicon.ico` -> `<BrandMark />` fallback.
-  - Automatically inherits administrator-uploaded `/favicon.ico` or `brandLogoUrl` into dynamic Web App Manifest (`192×192` / `512×512` `any` + `maskable`) and `apple-touch-icon` using idle scheduling (`requestIdleCallback`) and async `canvas.toBlob`, leaving static `/manifest.webmanifest` untouched on default sites and avoiding jank during theme or shell toggles.
+  - Established global semantic `--lnl-z-*` stacking tokens (popover `70` < Ping dialog `95` < admin cover `125`), auto-closed `<AppearancePopover>` on Ping modal open, added `ResizeObserver`-driven `.ed-group-indicator` tabs with `scrollIntoView` centering, `.ed-hero` `homeHeroLayout` (`compact`/`standard`/`hidden`) support, inline search clear button + `/` keyboard shortcut across both shells, and global `.lnl-ping-dialog` header styling (`src/styles/main.css`).
+  - Enabled cached first-visit intro playback in non-PWA browsers, native warm-paper `.lnl-intro.is-editorial` styling (`LoadingCover.vue`), and a redesigned accent-tinted **"重播开场"** control inside `<AppearancePopover>`.
+- **Mobile Status-Bar & Standalone PWA Safe-Area Adaptation**:
+  - Added unified `--lnl-safe-top/right/bottom/left` (`env(safe-area-inset-*, 0px)`) insets across shells, headers, footers, `<AppearancePopover>`, `<LoadingCover>`, `<VisitorInfoCard>`, `<BackTop>`, Toast notifications, and mobile Ping dialogs, with `44px` icon/action touch targets and `-webkit-tap-highlight-color: transparent`.
+- **Brand Identity & Hardened Site-Owned PWA Sync**:
+  - Designed the dual-mode geometric `LA` monogram (`BrandMark.vue` + refreshed `public/favicon.ico` and `public/icons/pwa-*.png`) and upgraded `resolveSiteIcons()` (`src/utils/pwaIdentity.ts`) to inherit `brandLogoUrl` -> `custom_head` `<link rel~="icon">` -> `/favicon.ico` -> `<BrandMark />` with idle `canvas.toBlob` rasterization into `192×192` / `512×512` `any` + `maskable` manifest icons and `apple-touch-icon`.
 - **Visitor Continuity, Ultrawide Alignment & Komari `1.6.2` Telemetry**:
-  - Hoisted `<VisitorInfoCard>` into `App.vue` for continuous cross-shell persistence with `sessionStorage` GeoIP caching and sequential `9s` (`1.8s` per-provider) fallback, plus Editorial light/dark surface polish.
-  - Widened Editorial containers to `1520px` and anchored corner floating `.lnl-visitor` and `.lnl-back-top` widgets symmetrically to centered layout bounds at `@media (min-width: 1800px)`.
-  - Aligned latest Komari `1.6.2` `traffic_cycle_start`/`traffic_cycle_end`/`traffic_calibrated` fields, binary base-1024 byte Y-axes (`computeBinaryByteAxis`), network `/s` axis units, fractional GPU temperatures, extended `PingChart` presets (`1h`–`30d`), and loss-only Ping tooltips.
+  - Hoisted `<VisitorInfoCard>` into `App.vue` for continuous cross-shell persistence with `sessionStorage` GeoIP caching and sequential `9s` (`1.8s` per-provider) fallback, widened Editorial containers to `1520px`, anchored `.lnl-visitor` and `.lnl-back-top` symmetrically at `@media (min-width: 1800px)`, and aligned Komari `1.6.2` `traffic_cycle_*` ledger fields, binary base-1024 byte axes, network `/s` axis units, fractional GPU temperatures, extended `PingChart` presets (`1h`–`30d`), and loss-only Ping tooltips.
 
 ## 1.6.2 — 2026-11-27
 

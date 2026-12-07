@@ -340,13 +340,28 @@ const lastReportText = computed(() => {
   font-weight: 500;
   cursor: pointer;
   transition:
-    border-color 140ms ease,
-    background-color 140ms ease;
+    border-color 160ms ease,
+    background-color 160ms ease,
+    color 160ms ease,
+    transform 160ms var(--ed-ease-reveal);
+}
+
+.ed-back-btn :deep(svg) {
+  transition: transform 180ms var(--ed-ease-reveal);
 }
 
 .ed-back-btn:hover {
   border-color: var(--ed-accent);
+  background: color-mix(in srgb, var(--ed-accent) 6%, var(--ed-surface-raised));
   color: var(--ed-accent);
+}
+
+.ed-back-btn:hover :deep(svg) {
+  transform: translate3d(-3px, 0, 0);
+}
+
+.ed-back-btn:active {
+  transform: scale(0.975);
 }
 
 .ed-detail-head {
@@ -495,9 +510,15 @@ const lastReportText = computed(() => {
 
 .ed-spec-card {
   padding: 20px;
-  border: 1px solid var(--ed-line);
+  border: 0;
   border-radius: 14px;
   background: var(--ed-surface-raised);
+  box-shadow: var(--ed-ring-card, 0 0 0 1px var(--ed-line));
+  transition: box-shadow 180ms ease;
+}
+
+.ed-spec-card:hover {
+  box-shadow: var(--ed-ring-card-hover, 0 0 0 1px var(--ed-line-strong));
 }
 
 .ed-spec-card h2 {
@@ -580,5 +601,67 @@ const lastReportText = computed(() => {
   background: var(--ed-surface-raised);
   color: var(--ed-ink);
   cursor: pointer;
+  transition:
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
+.ed-empty-btn:hover {
+  border-color: var(--ed-accent);
+  color: var(--ed-accent);
+}
+
+.ed-detail:not(.is-motion-reduced) .ed-detail-head,
+.ed-detail:not(.is-motion-reduced) .ed-spec-strip,
+.ed-detail:not(.is-motion-reduced) .ed-spec-panels,
+.ed-detail:not(.is-motion-reduced) .ed-chart-section {
+  animation: ed-detail-rise 360ms var(--ed-ease-reveal) both;
+}
+
+.ed-detail:not(.is-motion-reduced) .ed-spec-strip {
+  animation-delay: 45ms;
+}
+
+.ed-detail:not(.is-motion-reduced) .ed-spec-panels {
+  animation-delay: 90ms;
+}
+
+.ed-detail:not(.is-motion-reduced) .ed-chart-section {
+  animation-delay: 135ms;
+}
+
+.ed-detail:not(.is-motion-reduced) .ed-chart-section:last-of-type {
+  animation-delay: 175ms;
+}
+
+@keyframes ed-detail-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ed-back-btn,
+  .ed-back-btn :deep(svg),
+  .ed-spec-card {
+    transition: none;
+  }
+
+  .ed-back-btn:hover :deep(svg),
+  .ed-back-btn:active {
+    transform: none;
+  }
+
+  .ed-detail-head,
+  .ed-spec-strip,
+  .ed-spec-panels,
+  .ed-chart-section {
+    animation: none !important;
+  }
 }
 </style>

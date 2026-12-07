@@ -43,6 +43,12 @@ export const FALLBACK_THEME_COMMIT_MS = 610
 export const SHELL_MORPH_DURATION_MS = 540
 export const THEME_TRANSITION_FALLBACK_MS = THEME_REVEAL_DURATION_MS + 220
 export const SHELL_MORPH_FALLBACK_MS = SHELL_MORPH_DURATION_MS + 600
+const MAX_VT_NODE_SLOTS = 24
+
+interface CapturedNodeVtSlots {
+  kind: 'card' | 'row'
+  slotsByUuid: Map<string, number>
+}
 
 let controllerInitialized = false
 let shellSwapHooks: ShellSwapHooks | null = null
@@ -119,6 +125,85 @@ function writeThemeOrigin(origin: ThemeOrigin) {
   root.style.setProperty('--theme-radius', `${Math.ceil(origin.radius)}px`)
 }
 
+function clearNodeVtSlots(): void {
+  if (typeof document === 'undefined')
+    return
+  document
+    .querySelectorAll<HTMLElement>('[data-vt-active-slot], [data-vt-node-card], [data-vt-node-row]')
+    .forEach((element) => {
+      if (element.style.viewTransitionName)
+        element.style.removeProperty('view-transition-name')
+      if ('vtActiveSlot' in element.dataset)
+        delete element.dataset.vtActiveSlot
+    })
+}
+
+function collectVisibleNodeVtSlots(): CapturedNodeVtSlots | null {
+  if (typeof document === 'undefined' || typeof window === 'undefined')
+    return null
+  clearNodeVtSlots()
+
+  const cardElements = Array.from(document.querySelectorAll<HTMLElement>('[data-vt-node-card]'))
+    .filter(el => el.getClientRects().length > 0)
+  const kind: 'card' | 'row' = cardElements.length > 0 ? 'card' : 'row'
+  const candidates = kind === 'card'
+    ? cardElements
+    : Array.from(document.querySelectorAll<HTMLElement>('[data-vt-node-row]'))
+        .filter(el => el.getClientRects().length > 0)
+
+  if (candidates.length === 0)
+    return null
+
+  const viewportTop = -240
+  const viewportBottom = window.innerHeight + 360
+  const nearViewport = candidates.filter((el) => {
+    const rect = el.getBoundingClientRect()
+    return rect.bottom >= viewportTop && rect.top <= viewportBottom
+  })
+  const selected = (nearViewport.length > 0 ? nearViewport : candidates).slice(0, MAX_VT_NODE_SLOTS)
+
+  const slotsByUuid = new Map<string, number>()
+  selected.forEach((element) => {
+    const uuid = (kind === 'card' ? element.dataset.vtNodeCard : element.dataset.vtNodeRow)?.trim()
+    if (!uuid || slotsByUuid.has(uuid))
+      return
+    const slot = slotsByUuid.size
+    slotsByUuid.set(uuid, slot)
+    element.style.viewTransitionName = `lnl-node-${kind}-${slot}`
+    element.dataset.vtActiveSlot = String(slot)
+  })
+
+  return slotsByUuid.size > 0 ? { kind, slotsByUuid } : null
+}
+
+async function applyMatchingNodeVtSlots(captured: CapturedNodeVtSlots | null): Promise<void> {
+  if (typeof document === 'undefined' || !captured || captured.slotsByUuid.size === 0)
+    return
+  const attr = captured.kind === 'card' ? 'data-vt-node-card' : 'data-vt-node-row'
+
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const elements = document.querySelectorAll<HTMLElement>(`[${attr}]`)
+    if (elements.length > 0)
+      break
+    await nextTick()
+  }
+
+  const matchedSlots = new Set<number>()
+  document.querySelectorAll<HTMLElement>(`[${attr}]`).forEach((element) => {
+    if (element.getClientRects().length === 0)
+      return
+    const uuid = (captured.kind === 'card' ? element.dataset.vtNodeCard : element.dataset.vtNodeRow)?.trim()
+    if (!uuid)
+      return
+    const slot = captured.slotsByUuid.get(uuid)
+    if (slot === undefined || matchedSlots.has(slot))
+      return
+    matchedSlots.add(slot)
+    element.style.viewTransitionName = `lnl-node-${captured.kind}-${slot}`
+    element.dataset.vtActiveSlot = String(slot)
+  })
+}
+
 export function useAppearanceController() {
   const appStore = useAppStore()
   const { motionReduced } = useMotionPreference()
@@ -126,14 +211,14 @@ export function useAppearanceController() {
   const selectedMode = computed(() => requestedAppearance.value?.mode ?? (requestedAppearance.value?.restore ? appStore.defaultThemeMode : appStore.themeMode))
   const selectedPalette = computed(() => requestedAppearance.value?.palette ?? (requestedAppearance.value?.restore ? appStore.defaultColorPalette : appStore.colorPalette))
   const selectedUiStyle = computed(() => requestedAppearance.value?.uiStyle ?? (requestedAppearance.value?.restore ? appStore.defaultUiStyle : appStore.uiStyle))
-  const selectedEditorialAccent = computed(() => requestedAppearance.value?.editorialAccent ?? (requestedAppearance.value?.restore ? 'terracotta' : appStore.editorialAccent))
+  const selectedEditorialAccent = computed(() => requestedAppearance.value?.editorialAccent ?? (requestedAppearance.value?.restore ? appStore.defaultEditorialAccent : appStore.editorialAccent))
   const selectedCursor = computed(() => requestedAppearance.value?.cursor ?? (requestedAppearance.value?.restore ? appStore.defaultCursorStyle : appStore.cursorStyle))
 
   function resolveAppearanceTarget(change: AppearanceChange): AppearanceTarget {
     const mode = change.mode ?? (change.restore ? appStore.defaultThemeMode : appStore.themeMode)
     const palette = change.palette ?? (change.restore ? appStore.defaultColorPalette : appStore.colorPalette)
     const uiStyle = change.uiStyle ?? (change.restore ? appStore.defaultUiStyle : appStore.uiStyle)
-    const editorialAccent = change.editorialAccent ?? (change.restore ? 'terracotta' : appStore.editorialAccent)
+    const editorialAccent = change.editorialAccent ?? (change.restore ? appStore.defaultEditorialAccent : appStore.editorialAccent)
     return {
       mode,
       palette,
@@ -174,6 +259,7 @@ export function useAppearanceController() {
     themeTransition.value = null
     const root = document.documentElement
     root.classList.remove('lnl-theme-transitioning', 'lnl-shell-morphing')
+    clearNodeVtSlots()
     root.style.removeProperty('--theme-x')
     root.style.removeProperty('--theme-y')
     root.style.removeProperty('--theme-radius')
@@ -312,6 +398,7 @@ export function useAppearanceController() {
 
     beginThemeTransition(origin, isShellMorph)
     const run = transitionRun
+    const capturedNodeSlots = isShellMorph ? collectVisibleNodeVtSlots() : null
     const transitionDocument = document as Document & {
       startViewTransition?: Document['startViewTransition']
     }
@@ -328,6 +415,10 @@ export function useAppearanceController() {
           await nextTick()
           if (isShellMorph && shellSwapHooks) {
             await shellSwapHooks.onAfterSwap()
+            await nextTick()
+          }
+          if (isShellMorph) {
+            await applyMatchingNodeVtSlots(capturedNodeSlots)
             await nextTick()
           }
         })
@@ -347,8 +438,12 @@ export function useAppearanceController() {
         return
       }
       catch {
+        clearNodeVtSlots()
         activeViewTransition = null
       }
+    }
+    else if (capturedNodeSlots) {
+      clearNodeVtSlots()
     }
 
     startFallbackThemeTransition(change, target, run, isShellMorph)

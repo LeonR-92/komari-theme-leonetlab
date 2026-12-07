@@ -310,7 +310,7 @@ function getCustomTags(node: NodeData): Array<string> {
         <div
           v-for="(node, index) in sortedNodes"
           :key="getRowTransitionKey(node)"
-          :data-vt-row="index < 6 ? index : undefined"
+          :data-vt-node-row="node.uuid"
           role="link"
           tabindex="0"
           class="lnl-node-row relative flex h-[72px] cursor-pointer flex-col justify-center px-3"

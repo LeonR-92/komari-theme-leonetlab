@@ -2,7 +2,7 @@
 import type { NodeData } from '@/stores/nodes'
 import { Icon } from '@iconify/vue'
 import { useDocumentVisibility, useIntervalFn, useNow } from '@vueuse/core'
-import { computed, defineAsyncComponent, nextTick, onActivated, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Empty } from '@/components/ui/empty'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useAppearanceController } from '@/composables/useAppearanceController'
 import { useBackgroundSurface } from '@/composables/useBackgroundSurface'
 import { useFinanceRates } from '@/composables/useFinanceRates'
 import { useAppStore } from '@/stores/app'
@@ -33,6 +34,7 @@ const nodeItemStaggerMs = 55
 const nodeItemStaggerLimit = 12
 
 const appStore = useAppStore()
+const { closeAppearancePanel, shellMorphActive } = useAppearanceController()
 const { pickSurfaceClass } = useBackgroundSurface()
 const nodesStore = useNodesStore()
 const router = useRouter()
@@ -263,6 +265,38 @@ async function handleSearchKeydown(event: KeyboardEvent) {
   document.querySelector<HTMLButtonElement>('button[aria-controls="node-search"]')?.focus()
 }
 
+function clearNodeSearch() {
+  beginSearchReorderMotion()
+  searchText.value = ''
+  debouncedSearchText.value = ''
+  finishSearchReorderMotionLater()
+  void nextTick(() => {
+    document.querySelector<HTMLInputElement>('#node-search')?.focus({ preventScroll: true })
+  })
+}
+
+function handleGlobalKeydown(event: KeyboardEvent) {
+  if (!homeActive.value || appStore.isEditorial || pingDialogOpen.value)
+    return
+  if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey)
+    return
+  const target = event.target instanceof HTMLElement ? event.target : null
+  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable))
+    return
+  if (document.querySelector('.lnl-ping-dialog[data-state="open"], #lnl-appearance-panel'))
+    return
+  event.preventDefault()
+  if (searchOpen.value) {
+    document.querySelector<HTMLInputElement>('#node-search')?.focus({ preventScroll: true })
+    return
+  }
+  void toggleNodeSearch()
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', handleGlobalKeydown)
+})
+
 const groups = computed(() => [
   { tab: '全部节点', name: 'all' },
   ...nodesStore.groups.map(g => ({ tab: g, name: g })),
@@ -342,6 +376,7 @@ function handleNodeClick(node: typeof nodesStore.nodes[number]) {
 }
 
 function handlePingClick(node: NodeData) {
+  closeAppearancePanel(false)
   if (pingDialogCleanupTimer !== null) {
     window.clearTimeout(pingDialogCleanupTimer)
     pingDialogCleanupTimer = null
@@ -404,6 +439,7 @@ onDeactivated(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleGlobalKeydown)
   homeActive.value = false
   cancelHomeInteractionTasks()
   clearNodeLoadingStateTimer()
@@ -566,13 +602,25 @@ function clearLeavingNodeRect(element: Element) {
                       id="node-search"
                       v-model="searchText"
                       name="node-search"
-                      placeholder="搜索节点名称、地区、系统"
+                      placeholder="搜索节点名称、地区、系统（快捷键 /）"
                       :tabindex="searchOpen ? 0 : -1"
                       :aria-hidden="!searchOpen"
-                      class="lnl-node-search-input h-9 rounded-[var(--lnl-radius-control)] !border-0 !bg-transparent pl-9 pr-24 !shadow-none !ring-0 focus:!ring-0"
+                      class="lnl-node-search-input h-9 rounded-[var(--lnl-radius-control)] !border-0 !bg-transparent pl-9 pr-28 !shadow-none !ring-0 focus:!ring-0"
                       @keydown="handleSearchKeydown"
                     />
-                    <span class="lnl-node-search-meta">{{ debouncedSearchText ? `${nodeList.length} 个结果` : `${groupNodeList.length} 个节点` }}</span>
+                    <div class="lnl-node-search-trailing">
+                      <button
+                        v-if="searchText"
+                        type="button"
+                        class="lnl-node-search-clear"
+                        aria-label="清空搜索"
+                        :tabindex="searchOpen ? 0 : -1"
+                        @click="clearNodeSearch"
+                      >
+                        <Icon icon="tabler:x" :width="12" :height="12" />
+                      </button>
+                      <span class="lnl-node-search-meta">{{ debouncedSearchText ? `${nodeList.length} 个结果` : `${groupNodeList.length} 个节点` }}</span>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -587,7 +635,7 @@ function clearLeavingNodeRect(element: Element) {
                 <TransitionGroup
                   v-if="appStore.nodeViewMode === 'card'"
                   key="card"
-                  :appear="!appStore.disablePageAnimation"
+                  :appear="!appStore.disablePageAnimation && !shellMorphActive"
                   :css="!appStore.disablePageAnimation"
                   :move-class="nodeMoveClass"
                   name="node-card-switch"
@@ -599,7 +647,7 @@ function clearLeavingNodeRect(element: Element) {
                   <div
                     v-for="(node, index) in nodeList"
                     :key="getNodeItemTransitionKey(node)"
-                    :data-vt-card="index < 6 ? index : undefined"
+                    :data-vt-node-card="node.uuid"
                     class="min-w-0"
                     :style="getNodeItemTransitionStyle(index)"
                   >
@@ -796,9 +844,40 @@ function clearLeavingNodeRect(element: Element) {
     var(--lnl-shadow-soft, 0 8px 24px rgb(0 0 0 / 8%));
 }
 
-.lnl-node-search-meta {
+.lnl-node-search-trailing {
   position: absolute;
-  right: 11px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lnl-node-search-clear {
+  display: inline-grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted-foreground) 14%, transparent);
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    transform 120ms var(--lnl-ease-out);
+}
+
+.lnl-node-search-clear:hover {
+  background: color-mix(in srgb, var(--lnl-green) 16%, transparent);
+  color: var(--lnl-green);
+}
+
+.lnl-node-search-clear:active {
+  transform: scale(0.9);
+}
+
+.lnl-node-search-meta {
   color: var(--muted-foreground);
   font-size: 11px;
   white-space: nowrap;

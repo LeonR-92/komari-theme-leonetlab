@@ -16,15 +16,24 @@ interface ManifestIconEntry {
 
 const BUNDLED_ICON_SIZES = [44, 55, 66, 88, 176, 192, 256, 512] as const
 const DEFAULT_MANIFEST_NAME = 'Komari Network Observatory'
+const DEFAULT_BRAND_NAMES = new Set(['Komari Monitor', DEFAULT_MANIFEST_NAME])
 const DEFAULT_MANIFEST_SHORT_NAME = 'Komari'
 const DEFAULT_MANIFEST_DESCRIPTION = 'A live network telemetry observatory powered by Komari Monitor.'
 const DEFAULT_MASKABLE_BACKDROP = '#faf9f5'
+
+interface ResolvedIconState {
+  icons: ManifestIconEntry[]
+  appleTouchHref: string
+  tabIconHref: string | null
+  isBundledDefault: boolean
+}
 
 let currentManifestBlobUrl: string | null = null
 let activeSyncRunId = 0
 let lastAppliedSignature = ''
 let cachedIconSignature = ''
-let cachedIconResult: { icons: ManifestIconEntry[], appleTouchHref: string, isBundledDefault: boolean } | null = null
+let cachedIconResult: ResolvedIconState | null = null
+let lastAppliedTabIconHref = ''
 
 export function computeByteFingerprint(bytes: Uint8Array): string {
   let h1 = 0x811C9DC5
@@ -125,102 +134,215 @@ async function rasterizeIconToPngDataUrl(
   }
 }
 
-async function resolveSiteIcons(brandLogoUrl: string): Promise<{ icons: ManifestIconEntry[], appleTouchHref: string, isBundledDefault: boolean }> {
-  const normalizedUrl = new URL(brandLogoUrl || '/favicon.ico', location.origin).href
-  const isDefaultFaviconEndpoint = new URL(normalizedUrl).pathname === '/favicon.ico'
-  const cacheKey = normalizedUrl
-  if (cachedIconSignature === cacheKey && cachedIconResult)
-    return cachedIconResult
+function inferIconMimeType(url: string): string | undefined {
+  try {
+    const pathname = new URL(url, location.origin).pathname.toLowerCase()
+    if (pathname.endsWith('.svg'))
+      return 'image/svg+xml'
+    if (pathname.endsWith('.png'))
+      return 'image/png'
+    if (pathname.endsWith('.webp'))
+      return 'image/webp'
+    if (pathname.endsWith('.jpg') || pathname.endsWith('.jpeg'))
+      return 'image/jpeg'
+    if (pathname.endsWith('.ico'))
+      return 'image/x-icon'
+  }
+  catch {
+    return undefined
+  }
+  return undefined
+}
 
+function detectCustomHeadIconUrl(defaultFaviconHref: string): string | null {
+  if (typeof document === 'undefined')
+    return null
+  const links = document.querySelectorAll<HTMLLinkElement>('link[rel~="icon"]:not([data-lnl-managed])')
+  for (const link of links) {
+    const rawHref = link.getAttribute('href')?.trim()
+    if (!rawHref)
+      continue
+    try {
+      const resolved = new URL(rawHref, location.origin).href
+      if (resolved !== defaultFaviconHref && resolved !== lastAppliedTabIconHref)
+        return resolved
+    }
+    catch {
+      continue
+    }
+  }
+  return null
+}
+
+function buildDirectManifestIcons(url: string, img?: HTMLImageElement): ManifestIconEntry[] {
+  const type = inferIconMimeType(url)
+  const baseEntry = (sizes: string): ManifestIconEntry => ({
+    src: url,
+    sizes,
+    ...(type ? { type } : {}),
+    purpose: 'any',
+  })
+
+  if (type === 'image/svg+xml') {
+    return [baseEntry('any'), baseEntry('192x192'), baseEntry('512x512')]
+  }
+
+  const width = img?.naturalWidth || 0
+  const height = img?.naturalHeight || 0
+  const entries: ManifestIconEntry[] = []
+  if (width > 0 && height > 0) {
+    entries.push(baseEntry(`${width}x${height}`))
+    if (width >= 144 && height >= 144 && (width !== 192 || height !== 192))
+      entries.push(baseEntry('192x192'))
+    if (width >= 384 && height >= 384 && (width !== 512 || height !== 512))
+      entries.push(baseEntry('512x512'))
+  }
+  else {
+    entries.push(baseEntry('192x192'), baseEntry('512x512'))
+  }
+  entries.push(baseEntry('any'))
+  return entries
+}
+
+async function rasterizeLoadedImage(img: HTMLImageElement): Promise<ManifestIconEntry[] | null> {
+  const [png192, png512, maskable192, maskable512] = await Promise.all([
+    rasterizeIconToPngDataUrl(img, 192),
+    rasterizeIconToPngDataUrl(img, 512),
+    rasterizeIconToPngDataUrl(img, 192, { paddingRatio: 0.14, backgroundColor: DEFAULT_MASKABLE_BACKDROP }),
+    rasterizeIconToPngDataUrl(img, 512, { paddingRatio: 0.14, backgroundColor: DEFAULT_MASKABLE_BACKDROP }),
+  ])
+  if (!png192 || !png512)
+    return null
+  const customIcons: ManifestIconEntry[] = [
+    { src: png192, sizes: '192x192', type: 'image/png', purpose: 'any' },
+    { src: png512, sizes: '512x512', type: 'image/png', purpose: 'any' },
+  ]
+  if (maskable192)
+    customIcons.push({ src: maskable192, sizes: '192x192', type: 'image/png', purpose: 'maskable' })
+  if (maskable512)
+    customIcons.push({ src: maskable512, sizes: '512x512', type: 'image/png', purpose: 'maskable' })
+  return customIcons
+}
+
+async function resolveDefaultFaviconCandidate(defaultFaviconHref: string): Promise<ResolvedIconState | null> {
   let customObjectUrl: string | null = null
   try {
-    let imageSource = normalizedUrl
-    let isSameOriginBlob = false
+    const response = await fetch(defaultFaviconHref, { cache: 'no-cache' })
+    if (!response.ok)
+      return null
 
-    if (isDefaultFaviconEndpoint) {
-      const response = await fetch(normalizedUrl, { cache: 'no-cache' })
-      if (!response.ok) {
-        const bundled = {
-          icons: buildBundledIcons(),
-          appleTouchHref: new URL('/icons/pwa-192.png', location.origin).href,
-          isBundledDefault: true,
-        }
-        cachedIconSignature = cacheKey
-        cachedIconResult = bundled
-        return bundled
+    const buffer = await response.arrayBuffer()
+    const fingerprint = computeByteFingerprint(new Uint8Array(buffer))
+    if (fingerprint && __BUNDLED_FAVICON_FINGERPRINT__ && fingerprint === __BUNDLED_FAVICON_FINGERPRINT__) {
+      return {
+        icons: buildBundledIcons(),
+        appleTouchHref: new URL('/icons/pwa-192.png', location.origin).href,
+        tabIconHref: null,
+        isBundledDefault: true,
       }
-      const buffer = await response.arrayBuffer()
-      const fingerprint = computeByteFingerprint(new Uint8Array(buffer))
-      if (fingerprint && __BUNDLED_FAVICON_FINGERPRINT__ && fingerprint === __BUNDLED_FAVICON_FINGERPRINT__) {
-        const bundled = {
-          icons: buildBundledIcons(),
-          appleTouchHref: new URL('/icons/pwa-192.png', location.origin).href,
-          isBundledDefault: true,
-        }
-        cachedIconSignature = cacheKey
-        cachedIconResult = bundled
-        return bundled
-      }
-
-      const contentType = response.headers.get('content-type') || 'image/x-icon'
-      const blob = new Blob([buffer], { type: contentType })
-      customObjectUrl = URL.createObjectURL(blob)
-      imageSource = customObjectUrl
-      isSameOriginBlob = true
     }
 
-    const useCors = !isSameOriginBlob && new URL(normalizedUrl).origin !== location.origin
-    const img = await loadHtmlImage(imageSource, useCors)
-    const [png192, png512, maskable192, maskable512] = await Promise.all([
-      rasterizeIconToPngDataUrl(img, 192),
-      rasterizeIconToPngDataUrl(img, 512),
-      rasterizeIconToPngDataUrl(img, 192, { paddingRatio: 0.14, backgroundColor: DEFAULT_MASKABLE_BACKDROP }),
-      rasterizeIconToPngDataUrl(img, 512, { paddingRatio: 0.14, backgroundColor: DEFAULT_MASKABLE_BACKDROP }),
-    ])
+    const contentType = response.headers.get('content-type') || 'image/x-icon'
+    const blob = new Blob([buffer], { type: contentType })
+    customObjectUrl = URL.createObjectURL(blob)
+    const img = await loadHtmlImage(customObjectUrl, false)
+    const customIcons = await rasterizeLoadedImage(img)
+    if (customIcons) {
+      return {
+        icons: customIcons,
+        appleTouchHref: customIcons[0]!.src,
+        tabIconHref: null,
+        isBundledDefault: false,
+      }
+    }
 
-    if (png192 && png512) {
-      const customIcons: ManifestIconEntry[] = [
-        { src: png192, sizes: '192x192', type: 'image/png', purpose: 'any' },
-        { src: png512, sizes: '512x512', type: 'image/png', purpose: 'any' },
-      ]
-      if (maskable192)
-        customIcons.push({ src: maskable192, sizes: '192x192', type: 'image/png', purpose: 'maskable' })
-      if (maskable512)
-        customIcons.push({ src: maskable512, sizes: '512x512', type: 'image/png', purpose: 'maskable' })
-
-      const resolved = { icons: customIcons, appleTouchHref: png192, isBundledDefault: false }
-      cachedIconSignature = cacheKey
-      cachedIconResult = resolved
-      return resolved
+    return {
+      icons: buildDirectManifestIcons(defaultFaviconHref, img),
+      appleTouchHref: defaultFaviconHref,
+      tabIconHref: null,
+      isBundledDefault: false,
     }
   }
   catch {
-    // Fall back to direct icon URL when canvas readback or custom image fetch cannot be rasterized.
+    return null
   }
   finally {
     if (customObjectUrl)
       URL.revokeObjectURL(customObjectUrl)
   }
+}
 
-  if (!isDefaultFaviconEndpoint) {
-    const fallback = {
-      icons: [{ src: normalizedUrl, sizes: 'any', purpose: 'any' }],
-      appleTouchHref: normalizedUrl,
+async function resolveCustomUrlCandidate(url: string, syncTabIcon: boolean): Promise<ResolvedIconState | null> {
+  const isCrossOrigin = new URL(url).origin !== location.origin
+  try {
+    const img = await loadHtmlImage(url, isCrossOrigin)
+    const customIcons = await rasterizeLoadedImage(img)
+    if (customIcons) {
+      return {
+        icons: customIcons,
+        appleTouchHref: customIcons[0]!.src,
+        tabIconHref: syncTabIcon ? url : null,
+        isBundledDefault: false,
+      }
+    }
+    return {
+      icons: buildDirectManifestIcons(url, img),
+      appleTouchHref: url,
+      tabIconHref: syncTabIcon ? url : null,
       isBundledDefault: false,
     }
-    cachedIconSignature = cacheKey
-    cachedIconResult = fallback
-    return fallback
+  }
+  catch {
+    if (!isCrossOrigin)
+      return null
+    // Third-party image host without CORS headers: probe reachability without CORS
+    // before emitting concrete image dimensions so Chrome still honors the icon.
+    try {
+      const probeImg = await loadHtmlImage(url, false)
+      return {
+        icons: buildDirectManifestIcons(url, probeImg),
+        appleTouchHref: url,
+        tabIconHref: syncTabIcon ? url : null,
+        isBundledDefault: false,
+      }
+    }
+    catch {
+      return null
+    }
+  }
+}
+
+async function resolveSiteIcons(brandLogoUrl: string): Promise<ResolvedIconState> {
+  const defaultFaviconHref = new URL('/favicon.ico', location.origin).href
+  const normalizedUrl = new URL(brandLogoUrl || '/favicon.ico', location.origin).href
+  const hasExplicitBrandLogo = normalizedUrl !== defaultFaviconHref
+  const customHeadIconUrl = detectCustomHeadIconUrl(defaultFaviconHref)
+  const cacheKey = `${normalizedUrl}|${customHeadIconUrl ?? ''}`
+  if (cachedIconSignature === cacheKey && cachedIconResult)
+    return cachedIconResult
+
+  let resolved: ResolvedIconState | null = null
+  if (hasExplicitBrandLogo)
+    resolved = await resolveCustomUrlCandidate(normalizedUrl, true)
+
+  if (!resolved && customHeadIconUrl)
+    resolved = await resolveCustomUrlCandidate(customHeadIconUrl, false)
+
+  if (!resolved)
+    resolved = await resolveDefaultFaviconCandidate(defaultFaviconHref)
+
+  if (!resolved) {
+    resolved = {
+      icons: buildBundledIcons(),
+      appleTouchHref: new URL('/icons/pwa-192.png', location.origin).href,
+      tabIconHref: null,
+      isBundledDefault: true,
+    }
   }
 
-  const defaultResult = {
-    icons: buildBundledIcons(),
-    appleTouchHref: new URL('/icons/pwa-192.png', location.origin).href,
-    isBundledDefault: true,
-  }
   cachedIconSignature = cacheKey
-  cachedIconResult = defaultResult
-  return defaultResult
+  cachedIconResult = resolved
+  return resolved
 }
 
 function updateAppleTouchIcon(href: string): void {
@@ -229,6 +351,28 @@ function updateAppleTouchIcon(href: string): void {
     return
   if (link.href !== href)
     link.href = href
+}
+
+function updateTabFavicon(tabIconHref: string | null): void {
+  const defaultHref = new URL('/favicon.ico', location.origin).href
+  const targetHref = tabIconHref || defaultHref
+  const links = Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel="icon"]'))
+  const managedLink = links.find(link => link.dataset.lnlManaged === 'icon')
+    ?? links.find((link) => {
+      try {
+        const href = new URL(link.getAttribute('href') || '', location.origin).href
+        return href === defaultHref || href === lastAppliedTabIconHref
+      }
+      catch {
+        return false
+      }
+    })
+  if (!managedLink)
+    return
+  managedLink.dataset.lnlManaged = 'icon'
+  if (managedLink.href !== targetHref)
+    managedLink.href = targetHref
+  lastAppliedTabIconHref = targetHref
 }
 
 export async function syncPwaIdentity(options: PwaIdentityOptions): Promise<void> {
@@ -241,6 +385,7 @@ export async function syncPwaIdentity(options: PwaIdentityOptions): Promise<void
     return
 
   updateAppleTouchIcon(iconState.appleTouchHref)
+  updateTabFavicon(iconState.tabIconHref)
 
   const resolvedName = options.brandName || DEFAULT_MANIFEST_NAME
   const resolvedShortName = options.brandShortName || options.brandName || DEFAULT_MANIFEST_SHORT_NAME
@@ -249,8 +394,8 @@ export async function syncPwaIdentity(options: PwaIdentityOptions): Promise<void
 
   if (
     iconState.isBundledDefault
-    && resolvedName === DEFAULT_MANIFEST_NAME
-    && resolvedShortName === DEFAULT_MANIFEST_SHORT_NAME
+    && DEFAULT_BRAND_NAMES.has(resolvedName)
+    && (resolvedShortName === DEFAULT_MANIFEST_SHORT_NAME || DEFAULT_BRAND_NAMES.has(resolvedShortName))
     && resolvedDescription === DEFAULT_MANIFEST_DESCRIPTION
   ) {
     const staticManifestHref = new URL('/manifest.webmanifest', location.origin).href

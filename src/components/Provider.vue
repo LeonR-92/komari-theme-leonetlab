@@ -46,14 +46,14 @@ function schedulePwaIdentitySync(task: () => void): void {
     const id = window.requestIdleCallback(() => {
       pendingPwaSyncHandle = null
       task()
-    }, { timeout: 1200 })
+    }, { timeout: 250 })
     pendingPwaSyncHandle = { kind: 'idle', id }
     return
   }
   const id = window.setTimeout(() => {
     pendingPwaSyncHandle = null
     task()
-  }, 250)
+  }, 60)
   pendingPwaSyncHandle = { kind: 'timer', id }
 }
 
@@ -63,6 +63,7 @@ watch(
     appStore.brandShortName,
     appStore.brandHeroDescription,
     appStore.brandLogoUrl,
+    Boolean(appStore.publicSettings),
   ] as const,
   ([brandName, brandShortName, description, brandLogoUrl]) => {
     document.querySelector<HTMLMetaElement>('meta[name="application-name"]')

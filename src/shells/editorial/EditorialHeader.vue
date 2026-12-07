@@ -141,7 +141,9 @@ onUnmounted(() => {
               aria-controls="lnl-appearance-panel"
               @click="handleToggleAppearance"
             >
-              <Icon :icon="appearanceIcon" :width="17" :height="17" />
+              <Transition name="ed-action-icon" mode="out-in" :css="!motionReduced">
+                <Icon :key="appearanceIcon" :icon="appearanceIcon" :width="17" :height="17" />
+              </Transition>
               <span class="hidden sm:inline">外观</span>
             </button>
           </DataTooltip>
@@ -204,16 +206,23 @@ onUnmounted(() => {
   position: sticky;
   z-index: 40;
   top: 0;
+  padding-top: var(--lnl-safe-top, env(safe-area-inset-top, 0px));
   border-bottom: 1px solid transparent;
   background: color-mix(in srgb, var(--ed-bg) 92%, transparent);
   backdrop-filter: blur(10px);
   transition:
     border-color 220ms ease,
+    box-shadow 220ms ease,
     background-color 220ms ease;
 }
 
 .ed-header.is-scrolled {
   border-bottom-color: var(--ed-line);
+  box-shadow: 0 6px 20px rgba(20, 20, 19, 0.04);
+}
+
+:global(.dark) .ed-header.is-scrolled {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
 }
 
 .ed-header-inner {
@@ -222,13 +231,15 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 10px clamp(16px, 2.6vw, 36px);
+  padding: 10px max(clamp(16px, 2.6vw, 36px), var(--lnl-safe-right, env(safe-area-inset-right, 0px))) 10px
+    max(clamp(16px, 2.6vw, 36px), var(--lnl-safe-left, env(safe-area-inset-left, 0px)));
 }
 
 @media (max-width: 640px) {
   .ed-header-inner {
     min-height: 60px;
-    padding: 8px 14px;
+    padding: 8px max(14px, var(--lnl-safe-right, env(safe-area-inset-right, 0px))) 8px
+      max(14px, var(--lnl-safe-left, env(safe-area-inset-left, 0px)));
     gap: 10px;
   }
 }
@@ -336,12 +347,12 @@ onUnmounted(() => {
 
 .ed-icon-btn {
   display: inline-flex;
-  min-width: 40px;
-  min-height: 40px;
+  min-width: 44px;
+  min-height: 44px;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 0 12px;
+  padding: 0 14px;
   border: 1px solid var(--ed-line);
   border-radius: 999px;
   background: var(--ed-surface-raised);
@@ -365,14 +376,31 @@ onUnmounted(() => {
 
 .ed-icon-btn.is-icon-only {
   padding: 0;
-  width: 40px;
+  width: 44px;
 }
 
 @media (max-width: 640px) {
   .ed-icon-btn {
     padding: 0;
-    width: 40px;
+    width: 44px;
   }
+}
+
+.ed-action-icon-enter-active,
+.ed-action-icon-leave-active {
+  transition:
+    opacity 140ms ease,
+    transform 200ms var(--ed-ease-reveal);
+}
+
+.ed-action-icon-enter-from {
+  opacity: 0;
+  transform: rotate(-24deg) scale(0.75);
+}
+
+.ed-action-icon-leave-to {
+  opacity: 0;
+  transform: rotate(24deg) scale(0.75);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -402,7 +430,7 @@ onUnmounted(() => {
 
 .ed-route-cover {
   position: fixed;
-  z-index: 120;
+  z-index: var(--lnl-z-admin-cover, 125);
   inset: 0;
   display: grid;
   place-items: center;
@@ -617,7 +645,9 @@ onUnmounted(() => {
 @media (prefers-reduced-motion: reduce) {
   .ed-header,
   .ed-icon-btn,
-  .ed-icon-btn :deep(svg) {
+  .ed-icon-btn :deep(svg),
+  .ed-action-icon-enter-active,
+  .ed-action-icon-leave-active {
     transition: none;
   }
 

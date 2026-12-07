@@ -352,11 +352,23 @@ onUnmounted(() => {
   transform-origin: top right;
   will-change: transform, opacity;
   position: fixed;
-  z-index: 135;
-  top: calc(env(safe-area-inset-top, 0px) + 76px);
-  right: max(18px, env(safe-area-inset-right, 0px));
-  width: min(332px, calc(100vw - 24px));
-  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 90px);
+  z-index: var(--lnl-z-popover, 70);
+  top: calc(var(--lnl-safe-top, env(safe-area-inset-top, 0px)) + 76px);
+  right: max(18px, var(--lnl-safe-right, env(safe-area-inset-right, 0px)));
+  width: min(
+    332px,
+    calc(
+      100vw -
+        max(
+          24px,
+          var(--lnl-safe-left, env(safe-area-inset-left, 0px)) + var(--lnl-safe-right, env(safe-area-inset-right, 0px))
+        )
+    )
+  );
+  max-height: calc(
+    100dvh - var(--lnl-safe-top, env(safe-area-inset-top, 0px)) -
+      var(--lnl-safe-bottom, env(safe-area-inset-bottom, 0px)) - 90px
+  );
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 15px;
@@ -365,6 +377,17 @@ onUnmounted(() => {
   background: color-mix(in srgb, var(--popover) 97%, var(--lnl-green) 3%);
   box-shadow: var(--lnl-shadow-card-hover);
   color: var(--foreground);
+}
+
+@media (max-width: 640px) {
+  .lnl-appearance-panel {
+    top: calc(var(--lnl-safe-top, env(safe-area-inset-top, 0px)) + 68px);
+    right: max(12px, var(--lnl-safe-right, env(safe-area-inset-right, 0px)));
+    max-height: calc(
+      100dvh - var(--lnl-safe-top, env(safe-area-inset-top, 0px)) -
+        var(--lnl-safe-bottom, env(safe-area-inset-bottom, 0px)) - 78px
+    );
+  }
 }
 
 .lnl-appearance-panel.is-editorial {
@@ -652,39 +675,111 @@ onUnmounted(() => {
 
 .lnl-appearance-actions {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   gap: 8px;
+  padding-top: 2px;
 }
 
 .lnl-appearance-replay,
 .lnl-appearance-reset {
-  display: flex;
+  display: inline-flex;
   flex: 1;
+  min-width: 0;
+  min-height: 44px;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  border: 1px dashed color-mix(in srgb, var(--lnl-green) 35%, var(--border));
+  gap: 6px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font: 600 12px/1.2 var(--font-sans);
+  white-space: nowrap;
 }
 
-.lnl-appearance-replay {
-  border-style: solid;
+.lnl-appearance-replay :deep(svg),
+.lnl-appearance-reset :deep(svg) {
+  flex: none;
+  transition: transform 200ms var(--lnl-ease-out);
 }
 
-.lnl-appearance-panel.is-editorial .lnl-appearance-replay,
-.lnl-appearance-panel.is-editorial .lnl-appearance-reset {
-  border-color: color-mix(in srgb, var(--ed-accent, #d97757) 38%, var(--ed-line, #e6e3da));
+.lnl-appearance-actions .lnl-appearance-replay {
+  border: 1px solid color-mix(in srgb, var(--lnl-green) 38%, var(--border));
+  background: color-mix(in srgb, var(--lnl-green) 11%, var(--lnl-surface-inner));
+  color: var(--lnl-green);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, white 12%, transparent);
 }
 
-.lnl-appearance-replay:hover,
-.lnl-appearance-reset:hover {
-  background: color-mix(in srgb, var(--lnl-green) 7%, transparent);
-  color: var(--foreground);
+.lnl-appearance-actions .lnl-appearance-reset {
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--lnl-surface-inner) 76%, transparent);
+  color: var(--muted-foreground);
 }
 
-.lnl-appearance-panel.is-editorial .lnl-appearance-replay:hover,
-.lnl-appearance-panel.is-editorial .lnl-appearance-reset:hover {
-  background: color-mix(in srgb, var(--ed-accent, #d97757) 8%, transparent);
-  color: var(--ed-ink, #141413);
+.lnl-appearance-panel.is-editorial .lnl-appearance-actions .lnl-appearance-replay {
+  border-color: color-mix(in srgb, var(--ed-accent, #d97757) 36%, var(--ed-line-strong, rgba(20, 20, 19, 0.16)));
+  background: var(--ed-accent-tint, rgba(217, 119, 87, 0.11));
+  color: var(--ed-accent-deep, #c15f3c);
+}
+
+:global(.dark) .lnl-appearance-panel.is-editorial .lnl-appearance-actions .lnl-appearance-replay {
+  color: var(--ed-accent, #e38a6c);
+}
+
+.lnl-appearance-panel.is-editorial .lnl-appearance-actions .lnl-appearance-reset {
+  border-color: var(--ed-line, #dedcd1);
+  background: var(--ed-surface-soft, #f0eee6);
+  color: var(--ed-muted, #5e5d59);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lnl-appearance-actions .lnl-appearance-replay:hover {
+    border-color: color-mix(in srgb, var(--lnl-green) 58%, var(--border));
+    background: color-mix(in srgb, var(--lnl-green) 17%, var(--lnl-surface-inner));
+    color: var(--lnl-green);
+  }
+
+  .lnl-appearance-actions .lnl-appearance-replay:hover :deep(svg) {
+    transform: translate3d(1.5px, 0, 0) scale(1.08);
+  }
+
+  .lnl-appearance-actions .lnl-appearance-reset:hover {
+    border-color: color-mix(in srgb, var(--lnl-green) 32%, var(--border));
+    background: color-mix(in srgb, var(--lnl-green) 7%, var(--lnl-surface-inner));
+    color: var(--foreground);
+  }
+
+  .lnl-appearance-actions .lnl-appearance-reset:hover :deep(svg) {
+    transform: rotate(-26deg);
+  }
+
+  .lnl-appearance-panel.is-editorial .lnl-appearance-actions .lnl-appearance-replay:hover {
+    border-color: var(--ed-accent, #d97757);
+    background: color-mix(in srgb, var(--ed-accent, #d97757) 18%, var(--ed-surface-soft, #f0eee6));
+    color: var(--ed-accent-deep, #c15f3c);
+  }
+
+  :global(.dark) .lnl-appearance-panel.is-editorial .lnl-appearance-actions .lnl-appearance-replay:hover {
+    color: var(--ed-accent, #e38a6c);
+  }
+
+  .lnl-appearance-panel.is-editorial .lnl-appearance-actions .lnl-appearance-reset:hover {
+    border-color: var(--ed-line-strong, rgba(20, 20, 19, 0.22));
+    background: var(--ed-surface-tint, #e8e6dc);
+    color: var(--ed-ink, #141413);
+  }
+}
+
+.lnl-appearance-panel.is-motion-reduced .lnl-appearance-replay :deep(svg),
+.lnl-appearance-panel.is-motion-reduced .lnl-appearance-reset :deep(svg) {
+  transition: none;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lnl-appearance-replay :deep(svg),
+  .lnl-appearance-reset :deep(svg) {
+    transition: none;
+    transform: none;
+  }
 }
 
 .lnl-cache-panel-enter-active,
@@ -702,7 +797,7 @@ onUnmounted(() => {
 
 .lnl-theme-wipe {
   position: fixed;
-  z-index: 90;
+  z-index: var(--lnl-z-transition, 105);
   inset: 0;
   overflow: hidden;
   pointer-events: none;
