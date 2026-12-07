@@ -104,7 +104,7 @@ function createEnumStorageSerializer<T extends string>(
       const normalized = normalizeStoredToken(raw)
       return validator(normalized) ? normalized : null
     },
-    write: (value: T | null): string => value == null ? 'null' : JSON.stringify(value),
+    write: (value: T | null): string => value ?? '',
   }
 }
 

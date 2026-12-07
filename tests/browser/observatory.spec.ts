@@ -163,7 +163,7 @@ test('renders the Komari 1.6.0 fixture without viewport overflow', async ({ page
     for (const viewport of viewportMatrix) {
       await page.setViewportSize(viewport)
       await page.reload()
-      await expect(page.getByText('Tokyo Fixture', { exact: true })).toBeVisible()
+      await expect(page.getByText('Tokyo Fixture', { exact: true }).first()).toBeVisible()
       const widths = await page.evaluate(() => ({
         client: document.documentElement.clientWidth,
         scroll: document.documentElement.scrollWidth,
@@ -967,7 +967,7 @@ test('reveals the new theme snapshot from the toggle button without rebuilding t
   })
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.goto('/')
-  await expect(page.getByText('Tokyo Fixture', { exact: true })).toBeVisible()
+  await expect(page.getByText('Tokyo Fixture', { exact: true }).first()).toBeVisible()
 
   await page.locator('[data-action="toggleAppearance"]').click()
   const result = await page.locator('[data-theme-mode="dark"]').evaluate(async (option) => {
@@ -1098,7 +1098,7 @@ test('keeps only the final request during rapid theme toggles', async ({ page },
   })
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.goto('/')
-  await expect(page.getByText('Tokyo Fixture', { exact: true })).toBeVisible()
+  await expect(page.getByText('Tokyo Fixture', { exact: true }).first()).toBeVisible()
 
   await page.locator('[data-action="toggleAppearance"]').click()
   const result = await page.locator('[data-theme-mode="dark"]').evaluate(async (darkOption) => {
@@ -1132,7 +1132,7 @@ test('keeps only the final request during rapid theme toggles', async ({ page },
 test('keeps touch controls and node cards inside compact viewports', async ({ page, isMobile }) => {
   test.skip(!isMobile, 'Compact touch geometry is covered by mobile and tablet projects.')
   await page.goto('/')
-  await expect(page.getByText('Tokyo Fixture', { exact: true })).toBeVisible()
+  await expect(page.getByText('Tokyo Fixture', { exact: true }).first()).toBeVisible()
 
   const searchToggle = page.locator('button[aria-controls="node-search"]')
   await searchToggle.scrollIntoViewIfNeeded()
