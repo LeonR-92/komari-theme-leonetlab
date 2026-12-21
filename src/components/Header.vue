@@ -8,6 +8,10 @@ import { DataTooltip } from '@/components/ui/data-tooltip'
 import { useAppearanceController } from '@/composables/useAppearanceController'
 import { useMotionPreference } from '@/composables/useMotionPreference'
 import { useAppStore } from '@/stores/app'
+import { useNodesStore } from '@/stores/nodes'
+import { getInitManager } from '@/utils/init'
+
+defineOptions({ inheritAttrs: false })
 
 interface HeaderAction {
   title: string
@@ -17,7 +21,44 @@ interface HeaderAction {
 
 const router = useRouter()
 const appStore = useAppStore()
+const nodesStore = useNodesStore()
 const { motionReduced } = useMotionPreference()
+const isRefreshing = ref(false)
+const liveStatusText = computed(() => {
+  if (appStore.connectionError)
+    return 'CONNECTION LOST'
+  if (nodesStore.wsConnectionState === 'reconnecting')
+    return `RECONNECT ${nodesStore.wsReconnectAttempts}/5`
+  if (nodesStore.activeTransport === 'http')
+    return 'HTTP FALLBACK'
+  return appStore.brandStatusLabel
+})
+const liveStatusClass = computed(() => {
+  if (appStore.connectionError)
+    return 'is-error'
+  if (nodesStore.wsConnectionState === 'reconnecting' || nodesStore.activeTransport === 'http')
+    return 'is-warn'
+  return ''
+})
+async function handleLiveStatusClick() {
+  if (isRefreshing.value)
+    return
+  const manager = getInitManager()
+  if (!manager)
+    return
+  isRefreshing.value = true
+  try {
+    if (nodesStore.activeTransport === 'http' && appStore.rpcTransportMode === 'websocket')
+      await manager.reconnectWebSocket()
+    else
+      await manager.refreshNow()
+  }
+  finally {
+    window.setTimeout(() => {
+      isRefreshing.value = false
+    }, 320)
+  }
+}
 const isScrolled = inject<ReturnType<typeof ref<boolean>>>('isScrolled', ref(false))
 const {
   appearancePanelOpen,
@@ -122,9 +163,9 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <header class="lnl-header" :class="{ 'is-scrolled': isScrolled }">
+  <header v-bind="$attrs" class="lnl-header" :class="{ 'is-scrolled': isScrolled }">
     <div class="lnl-header-inner max-w-[1680px] mx-auto">
-      <DataTooltip content="返回监控总览" placement="bottom" content-class="whitespace-nowrap px-2 py-1 text-[11px]">
+      <DataTooltip class="lnl-identity-wrap" portal content="返回监控总览" placement="bottom" touch-mode="ignore" content-class="whitespace-nowrap px-2 py-1 text-[11px]">
         <button class="lnl-identity" type="button" @click="router.push('/')">
           <span class="lnl-identity-mark" data-vt="brand-mark">
             <img v-if="logoVisible" :src="appStore.brandLogoUrl" alt="" @error="handleLogoError">
@@ -136,11 +177,19 @@ onUnmounted(() => {
           </span>
         </button>
       </DataTooltip>
-      <div class="lnl-header-state" aria-hidden="true">
-        <i /> {{ appStore.brandStatusLabel }}
-      </div>
+      <DataTooltip class="lnl-header-state-wrap" portal :content="nodesStore.activeTransport === 'http' && appStore.rpcTransportMode === 'websocket' ? '点击重试 WebSocket 并刷新' : '点击立即刷新节点状态'" placement="bottom" touch-mode="ignore" content-class="whitespace-nowrap px-2 py-1 text-[11px]">
+        <button
+          type="button"
+          class="lnl-header-state lnl-header-state-btn"
+          :class="[liveStatusClass, { 'is-refreshing': isRefreshing }]"
+          :aria-label="`当前链路状态：${liveStatusText}，点击刷新`"
+          @click="handleLiveStatusClick"
+        >
+          <i /> {{ liveStatusText }}
+        </button>
+      </DataTooltip>
       <nav class="lnl-header-actions" aria-label="页面操作">
-        <DataTooltip v-for="button in actionButtons" :key="button.action" :content="button.title" placement="left" content-class="whitespace-nowrap text-[11px] px-2">
+        <DataTooltip v-for="button in actionButtons" :key="button.action" portal :content="button.title" placement="bottom" touch-mode="ignore" content-class="whitespace-nowrap text-[11px] px-2">
           <Button
             variant="ghost"
             size="icon-sm"
@@ -153,7 +202,7 @@ onUnmounted(() => {
             :aria-controls="button.action === 'toggleAppearance' ? 'lnl-appearance-panel' : undefined"
             @click="handleButtonClick(button.action, $event)"
           >
-            <Transition name="lnl-action-icon" mode="out-in" :css="!motionReduced">
+            <Transition :name="motionReduced ? undefined : 'lnl-action-icon'" :mode="motionReduced ? undefined : 'out-in'">
               <Icon
                 :key="button.icon"
                 :icon="button.icon"
@@ -192,12 +241,29 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.lnl-identity {
+  transition:
+    opacity var(--lnl-motion-fast) ease,
+    transform var(--lnl-motion-fast) var(--lnl-ease-out);
+}
+
+.lnl-identity:active {
+  transform: scale(0.985);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lnl-identity:hover .lnl-identity-mark {
+    border-color: color-mix(in srgb, var(--lnl-green) 42%, var(--lnl-line));
+  }
+}
+
 .lnl-header-action {
   min-width: 44px;
   min-height: 44px;
   transition:
     color var(--lnl-motion-fast) ease,
     background-color var(--lnl-motion-fast) ease,
+    border-color var(--lnl-motion-fast) ease,
     transform var(--lnl-motion-fast) var(--lnl-ease-out);
 }
 
@@ -261,7 +327,7 @@ onUnmounted(() => {
   overflow: hidden;
   background: var(--route-bg);
   color: var(--route-ink);
-  animation: lnl-route-cover-in 0.86s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: lnl-route-cover-in 0.72s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .lnl-route-cover.is-light {
@@ -272,13 +338,13 @@ onUnmounted(() => {
   content: '';
   position: absolute;
   z-index: 6;
+  top: 0;
   right: 0;
-  bottom: 0;
   left: 0;
   height: 2px;
   background: linear-gradient(90deg, transparent, var(--route-accent), var(--route-cyan), transparent);
-  box-shadow: 0 -12px 42px color-mix(in srgb, var(--route-accent) 24%, transparent);
-  animation: lnl-route-leading-edge 0.86s cubic-bezier(0.16, 1, 0.3, 1) both;
+  box-shadow: 0 12px 42px color-mix(in srgb, var(--route-accent) 24%, transparent);
+  animation: lnl-route-leading-edge 0.72s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .lnl-route-grid {
@@ -403,7 +469,7 @@ onUnmounted(() => {
   height: 100%;
   background: linear-gradient(90deg, var(--route-accent), var(--route-cyan));
   transform-origin: left;
-  animation: lnl-route-track 0.76s 0.1s cubic-bezier(0.2, 0.72, 0.2, 1) both;
+  animation: lnl-route-track 0.62s 0.08s cubic-bezier(0.2, 0.72, 0.2, 1) both;
 }
 
 @keyframes lnl-route-cover-in {
@@ -477,6 +543,7 @@ onUnmounted(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .lnl-identity,
   .lnl-header-action,
   .lnl-header-action > :deep(svg),
   .lnl-action-icon-enter-active,
@@ -484,6 +551,7 @@ onUnmounted(() => {
     transition: none;
   }
 
+  .lnl-identity:active,
   .lnl-header-action:hover,
   .lnl-header-action:active,
   .lnl-header-action.is-leaving > :deep(svg) {
@@ -501,5 +569,20 @@ onUnmounted(() => {
     transform: none;
     animation: none;
   }
+}
+
+:global(html.is-motion-reduced) .lnl-identity,
+:global(html.is-motion-reduced) .lnl-header-action,
+:global(html.is-motion-reduced) .lnl-header-action > :deep(svg),
+:global(html.is-motion-reduced) .lnl-action-icon-enter-active,
+:global(html.is-motion-reduced) .lnl-action-icon-leave-active {
+  transition: none;
+}
+
+:global(html.is-motion-reduced) .lnl-identity:active,
+:global(html.is-motion-reduced) .lnl-header-action:hover,
+:global(html.is-motion-reduced) .lnl-header-action:active,
+:global(html.is-motion-reduced) .lnl-header-action.is-leaving > :deep(svg) {
+  transform: none;
 }
 </style>

@@ -3,7 +3,9 @@ import { useAppStore } from '@/stores/app'
 
 export function useBackgroundSurface() {
   const appStore = useAppStore()
-  const hasCustomBackground = computed(() => appStore.backgroundEnabled)
+  const hasCustomBackground = computed(() =>
+    appStore.backgroundEnabled && Boolean(appStore.currentBackgroundUrl),
+  )
 
   function pickSurfaceClass(defaultClass: string, customBackgroundClass: string): string {
     return hasCustomBackground.value ? customBackgroundClass : defaultClass

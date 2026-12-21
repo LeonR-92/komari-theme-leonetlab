@@ -1,10 +1,15 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
 
+const themeManifest = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../komari-theme.json'), 'utf8')) as { version: string }
+const introSessionKey = `komari-observatory:intro:${themeManifest.version}`
+
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
-    sessionStorage.setItem('komari-observatory:intro:1.7.0', 'seen')
+  await page.addInitScript((key) => {
+    sessionStorage.setItem(key, 'seen')
     localStorage.setItem('nodeViewMode', 'card')
-  })
+  }, introSessionKey)
 })
 
 test('preserves the last view intent and cancels delayed search focus on navigation', async ({ page }) => {

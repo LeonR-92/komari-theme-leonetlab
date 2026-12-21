@@ -8,16 +8,15 @@ const conversionAvailable = ref(false)
 let pending: Promise<void> | null = null
 
 async function ensureFinanceRates(): Promise<void> {
-  if (loaded.value)
-    return
   if (pending)
     return pending
 
+  // 缓存日期切换与失败后 60 秒重试 TTL 统一由 financeHelper.getDailyExchangeRates() 治理
   pending = getDailyExchangeRates()
     .then((result) => {
       rates.value = result.rates
       conversionAvailable.value = result.source !== 'default'
-      loaded.value = true
+      loaded.value = result.source !== 'default'
     })
     .finally(() => {
       pending = null

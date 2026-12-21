@@ -55,7 +55,7 @@ console.log(JSON.stringify({ version: pkg.version, themeVersion: pkg.themeVersio
 '@
 $versionInfo = (& node.exe -e $versionProbeScript) | ConvertFrom-Json
 
-Add-Check ($projectRoot -ieq 'F:\APSproject\Theme') 'workspace path' $projectRoot
+Add-Check ((Test-Path -LiteralPath (Join-Path $projectRoot 'package.json')) -and (Test-Path -LiteralPath (Join-Path $projectRoot 'komari-theme.json'))) 'workspace path' $projectRoot
 
 $nodeVersion = (& node -p "process.versions.node").Trim()
 $nodeParts = $nodeVersion.Split('.') | ForEach-Object { [int]$_ }

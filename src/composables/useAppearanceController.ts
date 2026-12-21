@@ -40,10 +40,10 @@ export interface ShellSwapHooks {
 
 export const THEME_REVEAL_DURATION_MS = 680
 export const FALLBACK_THEME_COMMIT_MS = 610
-export const SHELL_MORPH_DURATION_MS = 540
+export const SHELL_MORPH_DURATION_MS = 680
 export const THEME_TRANSITION_FALLBACK_MS = THEME_REVEAL_DURATION_MS + 220
-export const SHELL_MORPH_FALLBACK_MS = SHELL_MORPH_DURATION_MS + 600
-const MAX_VT_NODE_SLOTS = 24
+export const SHELL_MORPH_FALLBACK_MS = SHELL_MORPH_DURATION_MS + 620
+const MAX_VT_NODE_SLOTS = 16
 
 interface CapturedNodeVtSlots {
   kind: 'card' | 'row'
@@ -69,6 +69,9 @@ let queuedAppearance: AppearanceChange | null = null
 let queuedThemeOrigin: ThemeOrigin | null = null
 let activeViewTransition: ViewTransition | null = null
 let transitionRun = 0
+let transitionIntentId = 0
+let settlingRun: number | null = null
+let committedFallbackRun = 0
 
 const appearancePanelOpen = ref(false)
 const appearanceButton = ref<HTMLElement | null>(null)
@@ -108,7 +111,20 @@ function clearTransitionTimers() {
 }
 
 function resolveThemeOrigin(element?: Element | null): ThemeOrigin {
-  const rect = element?.getBoundingClientRect()
+  const candidates: Array<Element | null | undefined> = [
+    element,
+    typeof document !== 'undefined' ? document.querySelector('[data-action="toggleAppearance"]') : null,
+  ]
+  let rect: DOMRect | null = null
+  for (const candidate of candidates) {
+    if (!candidate || !candidate.isConnected)
+      continue
+    const measured = candidate.getBoundingClientRect()
+    if (measured.width > 0 || measured.height > 0) {
+      rect = measured
+      break
+    }
+  }
   const x = Math.min(window.innerWidth, Math.max(0, rect ? rect.left + rect.width / 2 : window.innerWidth))
   const y = Math.min(window.innerHeight, Math.max(0, rect ? rect.top + rect.height / 2 : 0))
   return {
@@ -183,7 +199,8 @@ async function applyMatchingNodeVtSlots(captured: CapturedNodeVtSlots | null): P
 
   for (let attempt = 0; attempt < 6; attempt++) {
     const elements = document.querySelectorAll<HTMLElement>(`[${attr}]`)
-    if (elements.length > 0)
+    const first = elements[0]
+    if (first && first.getBoundingClientRect().height > 0)
       break
     await nextTick()
   }
@@ -280,25 +297,32 @@ export function useAppearanceController() {
   }
 
   async function settleThemeTransitionImmediately(run = transitionRun) {
-    if (run !== transitionRun)
+    if (run !== transitionRun || settlingRun === run)
       return
-    if (queuedAppearance) {
-      pendingAppearance = queuedAppearance
-      queuedAppearance = null
-      queuedThemeOrigin = null
+    settlingRun = run
+    try {
+      if (queuedAppearance) {
+        pendingAppearance = queuedAppearance
+        queuedAppearance = null
+        queuedThemeOrigin = null
+      }
+      const switchingShell = pendingAppearance !== null
+        && resolveAppearanceTarget(pendingAppearance).uiStyle !== appStore.uiStyle
+      if (switchingShell && shellSwapHooks)
+        await shellSwapHooks.onBeforeSwap()
+      commitPendingTheme()
+      if (switchingShell && shellSwapHooks) {
+        await nextTick()
+        await nextTick()
+        await shellSwapHooks.onAfterSwap()
+      }
+      activeViewTransition?.skipTransition()
+      finishThemeTransition(run)
     }
-    const switchingShell = pendingAppearance !== null
-      && resolveAppearanceTarget(pendingAppearance).uiStyle !== appStore.uiStyle
-    if (switchingShell && shellSwapHooks)
-      await shellSwapHooks.onBeforeSwap()
-    commitPendingTheme()
-    if (switchingShell && shellSwapHooks) {
-      await nextTick()
-      await nextTick()
-      await shellSwapHooks.onAfterSwap()
+    finally {
+      if (settlingRun === run)
+        settlingRun = null
     }
-    activeViewTransition?.skipTransition()
-    finishThemeTransition(run)
   }
 
   function beginThemeTransition(origin: ThemeOrigin, isShellMorph: boolean) {
@@ -310,13 +334,29 @@ export function useAppearanceController() {
     window.dispatchEvent(new CustomEvent('leonetlab:theme-transition-start'))
   }
 
+  async function commitFallbackRun(run: number, isShellMorph: boolean) {
+    if (run !== transitionRun || committedFallbackRun === run)
+      return
+    committedFallbackRun = run
+    if (isShellMorph && shellSwapHooks)
+      await shellSwapHooks.onBeforeSwap()
+    commitPendingTheme()
+    if (isShellMorph && shellSwapHooks) {
+      await nextTick()
+      await nextTick()
+      await shellSwapHooks.onAfterSwap()
+    }
+    if (run === transitionRun && themeTransition.value)
+      themeTransition.value = { ...themeTransition.value, phase: 'settling' }
+  }
+
   function startFallbackThemeTransition(change: AppearanceChange, target: AppearanceTarget, run: number, isShellMorph: boolean) {
     pendingAppearance = change
     const targetAccents = target.uiStyle === 'editorial'
       ? EDITORIAL_ACCENT_COLORS[target.editorialAccent][target.resolvedMode]
       : PALETTE_ACCENT_COLORS[target.palette][target.resolvedMode]
     const targetBg = target.uiStyle === 'editorial'
-      ? EDITORIAL_THEME_COLORS[target.resolvedMode]
+      ? (EDITORIAL_THEME_COLORS[target.editorialAccent]?.[target.resolvedMode] ?? EDITORIAL_THEME_COLORS.terracotta[target.resolvedMode])
       : PALETTE_THEME_COLORS[target.palette][target.resolvedMode]
     themeTransition.value = {
       target: target.resolvedMode,
@@ -328,21 +368,12 @@ export function useAppearanceController() {
       phase: 'revealing',
       run,
     }
-    themeCommitTimer = scheduleTransitionTask(async () => {
+    themeCommitTimer = scheduleTransitionTask(() => {
       if (run !== transitionRun)
         return
       themeCommitTimer = null
-      if (isShellMorph && shellSwapHooks)
-        await shellSwapHooks.onBeforeSwap()
-      commitPendingTheme()
-      if (isShellMorph && shellSwapHooks) {
-        await nextTick()
-        await nextTick()
-        await shellSwapHooks.onAfterSwap()
-      }
-      if (themeTransition.value)
-        themeTransition.value = { ...themeTransition.value, phase: 'settling' }
-    }, isShellMorph ? 360 : FALLBACK_THEME_COMMIT_MS)
+      void commitFallbackRun(run, isShellMorph)
+    }, isShellMorph ? 460 : FALLBACK_THEME_COMMIT_MS)
     themeFallbackTimer = scheduleTransitionTask(() => {
       if (run !== transitionRun)
         return
@@ -352,6 +383,7 @@ export function useAppearanceController() {
   }
 
   async function startThemeTransition(change: AppearanceChange, origin: ThemeOrigin) {
+    const intentId = ++transitionIntentId
     if (themeTransitionActive.value) {
       queuedAppearance = change
       queuedThemeOrigin = origin
@@ -380,6 +412,8 @@ export function useAppearanceController() {
       catch {
         // Fallback to direct render if preload hiccups; commit still runs safely.
       }
+      if (intentId !== transitionIntentId || themeTransitionActive.value)
+        return
     }
 
     if (motionReduced.value || document.visibilityState === 'hidden') {
@@ -412,14 +446,12 @@ export function useAppearanceController() {
             await shellSwapHooks.onBeforeSwap()
           commitPendingTheme()
           await nextTick()
-          await nextTick()
-          if (isShellMorph && shellSwapHooks) {
-            await shellSwapHooks.onAfterSwap()
-            await nextTick()
-          }
           if (isShellMorph) {
+            if (shellSwapHooks)
+              await shellSwapHooks.onAfterSwap()
+            if (run !== transitionRun || !themeTransitionActive.value)
+              return
             await applyMatchingNodeVtSlots(capturedNodeSlots)
-            await nextTick()
           }
         })
         activeViewTransition = transition
@@ -460,18 +492,7 @@ export function useAppearanceController() {
       }
       const switchingShell = pendingAppearance !== null
         && resolveAppearanceTarget(pendingAppearance).uiStyle !== appStore.uiStyle
-      void (async () => {
-        if (switchingShell && shellSwapHooks)
-          await shellSwapHooks.onBeforeSwap()
-        commitPendingTheme()
-        if (switchingShell && shellSwapHooks) {
-          await nextTick()
-          await nextTick()
-          await shellSwapHooks.onAfterSwap()
-        }
-        if (themeTransition.value)
-          themeTransition.value = { ...themeTransition.value, phase: 'settling' }
-      })()
+      void commitFallbackRun(transitionRun, switchingShell)
       return
     }
     if (event.animationName === 'lnl-theme-fallback-settle')
@@ -507,6 +528,7 @@ export function useAppearanceController() {
       appearanceButton.value = originElement
     appearancePanelOpen.value = !appearancePanelOpen.value
     if (appearancePanelOpen.value) {
+      warmTargetShell(appStore.isEditorial ? 'observatory' : 'editorial')
       await nextTick()
       if (appearancePanelOpen.value) {
         const initialFocus = appearancePanel.value?.querySelector<HTMLElement>('button[data-theme-mode][aria-pressed="true"]')

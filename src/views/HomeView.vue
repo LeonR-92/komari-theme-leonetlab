@@ -8,19 +8,22 @@ import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { DataTooltip } from '@/components/ui/data-tooltip'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Empty } from '@/components/ui/empty'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useAppearanceController } from '@/composables/useAppearanceController'
 import { useBackgroundSurface } from '@/composables/useBackgroundSurface'
 import { useFinanceRates } from '@/composables/useFinanceRates'
+import { useMotionPreference } from '@/composables/useMotionPreference'
+import { setSharedPingPollingPaused } from '@/composables/useNodePingStats'
+import { useStaggeredReveal } from '@/composables/useStaggeredReveal'
 import { useAppStore } from '@/stores/app'
 import { useNodesStore } from '@/stores/nodes'
 import * as financeHelper from '@/utils/financeHelper'
-import { isNodeInGroup, parseNodeGroups } from '@/utils/groupHelper'
+import { isNodeInGroup } from '@/utils/groupHelper'
+import { isNodeMatchSearch } from '@/utils/helper'
 import { isMobileLike, MOBILE_NO_MOVE_CLASS } from '@/utils/mobilePerf'
-import { isRegionMatch } from '@/utils/regionHelper'
 
 defineOptions({ name: 'HomeView' })
 
@@ -34,6 +37,7 @@ const nodeItemStaggerMs = 55
 const nodeItemStaggerLimit = 12
 
 const appStore = useAppStore()
+const { motionReduced } = useMotionPreference()
 const { closeAppearancePanel, shellMorphActive } = useAppearanceController()
 const { pickSurfaceClass } = useBackgroundSurface()
 const nodesStore = useNodesStore()
@@ -67,13 +71,17 @@ function scheduleNodeLoadingState() {
 }
 
 const expiringNodes = computed(() => nodesStore.nodes
+  .filter(node => appStore.isLoggedIn || !node.hidden)
   .map(node => ({
     node,
     // expired_at 未设置（null/空）时记为 NaN，下方过滤会排除
     remainingMs: node.expired_at ? new Date(node.expired_at).getTime() - now.value.getTime() : Number.NaN,
   }))
   .filter(item => Number.isFinite(item.remainingMs) && item.remainingMs > 0 && item.remainingMs <= EXPIRY_WARNING_MS)
-  .sort((a, b) => a.remainingMs - b.remainingMs))
+  .sort((a, b) => {
+    const renewDiff = Number(Boolean(a.node.auto_renewal)) - Number(Boolean(b.node.auto_renewal))
+    return renewDiff !== 0 ? renewDiff : a.remainingMs - b.remainingMs
+  }))
 
 const currentExpiringNode = computed(() => {
   if (expiringNodes.value.length === 0)
@@ -81,10 +89,16 @@ const currentExpiringNode = computed(() => {
   return expiringNodes.value[expiryRotationIndex.value % expiringNodes.value.length]
 })
 
-const dailySpend = computed(() => financeHelper.formatFinanceAmount(
-  financeHelper.calculateTotalDailyCostCNY(nodesStore.nodes, exchangeRates.value),
-  'CNY',
-))
+const dailySpend = computed(() => {
+  const targetCurrency = appStore.nodeCardCurrency
+  const rate = exchangeRates.value[targetCurrency] || 1
+  const dailyCNY = financeHelper.calculateTotalDailyCostCNY(
+    nodesStore.nodes,
+    exchangeRates.value,
+    financeHelper.shouldExcludeFreeNodes(),
+  )
+  return financeHelper.formatFinanceAmount(dailyCNY * rate, targetCurrency)
+})
 
 const auxiliaryStatus = computed(() => {
   const expiring = currentExpiringNode.value
@@ -118,13 +132,13 @@ const { pause: pauseExpiryRotation, resume: resumeExpiryRotation } = useInterval
 
 onActivated(() => {
   homeActive.value = true
+  setSharedPingPollingPaused(false)
   resumeHomeStatus()
   scheduleNodeLoadingState()
-  if (appStore.homeScrollPosition > 0) {
-    nextTick(() => {
-      window.scrollTo({ top: appStore.homeScrollPosition, behavior: 'instant' })
-    })
-  }
+  const savedScrollY = Math.max(0, appStore.homeScrollPosition)
+  nextTick(() => {
+    window.scrollTo({ top: savedScrollY, behavior: 'instant' })
+  })
 })
 
 watch(
@@ -147,10 +161,17 @@ watch(
   { immediate: true },
 )
 
-const searchText = ref('')
-const debouncedSearchText = ref('')
-const searchOpen = ref(false)
+const searchText = computed({
+  get: () => appStore.nodeSearchQuery,
+  set: (value: string) => {
+    appStore.nodeSearchQuery = value
+  },
+})
+const debouncedSearchText = ref(appStore.nodeSearchQuery)
+const searchOpen = ref(Boolean(appStore.nodeSearchQuery.trim()))
 const pendingViewMode = ref(appStore.nodeViewMode)
+const isViewSwapping = ref(false)
+let viewSwapResetTimer: number | null = null
 const searchReorderMotionActive = ref(false)
 let searchReorderMotionTimer: number | null = null
 const nodeMoveClass = computed(() =>
@@ -168,8 +189,99 @@ let interactionRun = 0
 const onlineNodeCount = computed(() => nodesStore.onlineCount)
 const totalNodeCount = computed(() => nodesStore.totalCount)
 
+const groupNodeList = computed(() => {
+  return nodesStore.nodes.filter(node => isNodeInGroup(node.group, appStore.nodeSelectedGroup))
+})
+
+const sampledGroupNodeList = computed(() => {
+  return nodesStore.earthNodes.filter(node => isNodeInGroup(node.group, appStore.nodeSelectedGroup))
+})
+
+const hasHiddenNodes = computed(() => appStore.isLoggedIn && nodesStore.nodes.some(node => node.hidden))
+const offlineGroupCount = computed(() => groupNodeList.value.filter(node => !node.online).length)
+const showFilterBar = computed(() =>
+  offlineGroupCount.value > 0
+  || hasHiddenNodes.value
+  || appStore.nodeStatusFilter !== 'all'
+  || Boolean(appStore.nodeRegionFilter)
+  || Boolean(appStore.nodeTagFilter)
+  || (appStore.nodeViewMode === 'card' && groupNodeList.value.length > 1),
+)
+const hasActiveSubFilters = computed(() =>
+  appStore.nodeStatusFilter !== 'all'
+  || Boolean(appStore.nodeRegionFilter)
+  || Boolean(appStore.nodeTagFilter)
+  || (appStore.isLoggedIn && !appStore.nodeShowHidden),
+)
+
+const cardSortOptions = [
+  { key: '', label: '默认权重' },
+  { key: 'name', label: '名称' },
+  { key: 'cpu', label: 'CPU' },
+  { key: 'mem', label: '内存' },
+  { key: 'rate', label: '速率' },
+  { key: 'uptime', label: '运行时间' },
+]
+
+function getMemPct(node: { ram?: number, mem_total?: number }): number {
+  return (node.mem_total ?? 0) > 0 ? Math.min(100, Math.max(0, ((node.ram ?? 0) / (node.mem_total ?? 1)) * 100)) : 0
+}
+
+const nodeList = computed(() => {
+  let filtered = groupNodeList.value
+  if (appStore.isLoggedIn && !appStore.nodeShowHidden)
+    filtered = filtered.filter(node => !node.hidden)
+  if (appStore.nodeStatusFilter === 'online')
+    filtered = filtered.filter(node => node.online)
+  else if (appStore.nodeStatusFilter === 'offline')
+    filtered = filtered.filter(node => !node.online)
+  if (appStore.nodeRegionFilter)
+    filtered = filtered.filter(node => (node.region || '').trim().toUpperCase().includes(appStore.nodeRegionFilter.toUpperCase()))
+  if (appStore.nodeTagFilter) {
+    const targetTag = appStore.nodeTagFilter.toLowerCase()
+    filtered = filtered.filter(node => (node.tags || '').toLowerCase().includes(targetTag))
+  }
+  if (debouncedSearchText.value.trim()) {
+    filtered = filtered.filter(n => isNodeMatchSearch(n, debouncedSearchText.value))
+  }
+  const sortKey = appStore.nodeSortKey
+  if (sortKey && appStore.nodeViewMode === 'card') {
+    const dir = appStore.nodeSortOrder === 'desc' ? -1 : 1
+    filtered = [...filtered].sort((a, b) => {
+      switch (sortKey) {
+        case 'name': return dir * a.name.localeCompare(b.name, 'zh-CN', { numeric: true })
+        case 'cpu': return dir * ((a.cpu ?? 0) - (b.cpu ?? 0))
+        case 'mem': return dir * (getMemPct(a) - getMemPct(b))
+        case 'rate': return dir * (((a.net_out ?? 0) + (a.net_in ?? 0)) - ((b.net_out ?? 0) + (b.net_in ?? 0)))
+        case 'uptime': return dir * ((a.uptime ?? 0) - (b.uptime ?? 0))
+        default: return 0
+      }
+    })
+  }
+  return filtered
+})
+
+const { revealActive: cardRevealActive, cancelReveal: cancelCardReveal } = useStaggeredReveal({
+  itemCount: () => nodeList.value.length,
+  isReady: () => nodesStore.initialized && appStore.nodeViewMode === 'card',
+  introActive: () => appStore.introActive,
+  motionReduced,
+  suppressed: () => shellMorphActive.value,
+  triggerKey: () => `${appStore.nodeViewMode}|${appStore.nodeSelectedGroup}`,
+  stepMs: 52,
+  maxSteps: 12,
+  durationMs: 520,
+})
+
 watch(() => appStore.nodeViewMode, (mode) => {
   pendingViewMode.value = mode
+})
+
+watch(() => appStore.nodeSelectedGroup, () => {
+  if (!homeActive.value || appStore.isEditorial)
+    return
+  beginSearchReorderMotion()
+  finishSearchReorderMotionLater()
 })
 
 function beginSearchReorderMotion() {
@@ -185,18 +297,47 @@ function setNodeViewMode(mode: 'card' | 'list') {
   window.cancelAnimationFrame(viewModeCommitFrame)
   viewModeFeedbackFrame = 0
   viewModeCommitFrame = 0
+  if (viewSwapResetTimer !== null) {
+    window.clearTimeout(viewSwapResetTimer)
+    viewSwapResetTimer = null
+  }
   if (!homeActive.value || (appStore.nodeViewMode === mode && pendingViewMode.value === mode))
     return
   pendingViewMode.value = mode
+  if (motionReduced.value || nodeList.value.length === 0) {
+    isViewSwapping.value = false
+    appStore.nodeViewMode = mode
+    return
+  }
   // Paint the control feedback before replacing the card/list DOM. The second
   // frame keeps view changes responsive on CPU-throttled mobile devices.
   viewModeFeedbackFrame = window.requestAnimationFrame(() => {
     viewModeFeedbackFrame = 0
     viewModeCommitFrame = window.requestAnimationFrame(() => {
       viewModeCommitFrame = 0
+      isViewSwapping.value = true
       appStore.nodeViewMode = mode
+      viewSwapResetTimer = window.setTimeout(() => {
+        viewSwapResetTimer = null
+        isViewSwapping.value = false
+      }, 360)
     })
   })
+}
+
+function handleCardSortChange(event: Event) {
+  const value = (event.target as HTMLSelectElement).value
+  cancelCardReveal()
+  beginSearchReorderMotion()
+  if (!value) {
+    appStore.nodeSortKey = null
+    appStore.nodeSortOrder = 'asc'
+  }
+  else {
+    appStore.nodeSortKey = value
+    appStore.nodeSortOrder = value === 'name' ? 'asc' : 'desc'
+  }
+  finishSearchReorderMotionLater()
 }
 
 function finishSearchReorderMotionLater() {
@@ -216,13 +357,15 @@ watch(searchText, (value) => {
     return
   searchDebounceTimer = window.setTimeout(() => {
     searchDebounceTimer = null
+    cancelCardReveal()
     beginSearchReorderMotion()
     debouncedSearchText.value = value
     finishSearchReorderMotionLater()
-  }, 300)
+  }, 150)
 })
 
 async function toggleNodeSearch() {
+  cancelCardReveal()
   window.cancelAnimationFrame(searchFocusFeedbackFrame)
   window.cancelAnimationFrame(searchFocusCommitFrame)
   const run = ++interactionRun
@@ -253,16 +396,17 @@ async function toggleNodeSearch() {
 }
 
 async function handleSearchKeydown(event: KeyboardEvent) {
-  if (event.key !== 'Escape')
+  if (event.key !== 'Escape' || event.defaultPrevented)
     return
   event.preventDefault()
+  event.stopPropagation()
   beginSearchReorderMotion()
   searchText.value = ''
   debouncedSearchText.value = ''
   searchOpen.value = false
   finishSearchReorderMotionLater()
   await nextTick()
-  document.querySelector<HTMLButtonElement>('button[aria-controls="node-search"]')?.focus()
+  document.querySelector<HTMLButtonElement>('button[aria-controls="node-search"]')?.focus({ preventScroll: true })
 }
 
 function clearNodeSearch() {
@@ -275,15 +419,28 @@ function clearNodeSearch() {
   })
 }
 
+function resetEmptyFilter() {
+  if (debouncedSearchText.value.trim() || searchText.value.trim() || hasActiveSubFilters.value) {
+    beginSearchReorderMotion()
+    appStore.resetNodeFilters()
+    appStore.nodeShowHidden = true
+    debouncedSearchText.value = ''
+    finishSearchReorderMotionLater()
+    return
+  }
+  if (appStore.nodeSelectedGroup !== 'all')
+    appStore.nodeSelectedGroup = 'all'
+}
+
 function handleGlobalKeydown(event: KeyboardEvent) {
-  if (!homeActive.value || appStore.isEditorial || pingDialogOpen.value)
+  if (!homeActive.value || appStore.isEditorial || appStore.introActive || pingDialogOpen.value)
     return
   if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey)
     return
   const target = event.target instanceof HTMLElement ? event.target : null
   if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable))
     return
-  if (document.querySelector('.lnl-ping-dialog[data-state="open"], #lnl-appearance-panel'))
+  if (document.querySelector('.lnl-ping-dialog[data-state="open"], #lnl-appearance-panel, .lnl-finance-popover.is-open, [role="menu"][data-state="open"]'))
     return
   event.preventDefault()
   if (searchOpen.value) {
@@ -294,6 +451,7 @@ function handleGlobalKeydown(event: KeyboardEvent) {
 }
 
 onMounted(() => {
+  setSharedPingPollingPaused(false)
   window.addEventListener('keydown', handleGlobalKeydown)
 })
 
@@ -303,8 +461,10 @@ const groups = computed(() => [
 ])
 
 watch(
-  () => nodesStore.groups,
-  (gs) => {
+  [() => nodesStore.initialized, () => nodesStore.groups],
+  ([initialized, gs]) => {
+    if (!initialized)
+      return
     const cur = appStore.nodeSelectedGroup
     if (cur !== 'all' && !gs.includes(cur)) {
       appStore.nodeSelectedGroup = 'all'
@@ -312,41 +472,6 @@ watch(
   },
   { immediate: true },
 )
-
-function isNodeMatchSearch(node: typeof nodesStore.nodes[number], search: string): boolean {
-  if (!search.trim())
-    return true
-  const lowerSearch = search.toLowerCase().trim()
-  if (node.name.toLowerCase().includes(lowerSearch))
-    return true
-  if (node.region && isRegionMatch(node.region, search))
-    return true
-  if (node.os && node.os.toLowerCase().includes(lowerSearch))
-    return true
-  if (parseNodeGroups(node.group).some(group => group.toLowerCase().includes(lowerSearch)))
-    return true
-  if (node.tags && node.tags.toLowerCase().includes(lowerSearch))
-    return true
-  if (node.remark && node.remark.toLowerCase().includes(lowerSearch))
-    return true
-  return false
-}
-
-const groupNodeList = computed(() => {
-  return nodesStore.nodes.filter(node => isNodeInGroup(node.group, appStore.nodeSelectedGroup))
-})
-
-const sampledGroupNodeList = computed(() => {
-  return nodesStore.earthNodes.filter(node => isNodeInGroup(node.group, appStore.nodeSelectedGroup))
-})
-
-const nodeList = computed(() => {
-  let filtered = groupNodeList.value
-  if (debouncedSearchText.value.trim()) {
-    filtered = filtered.filter(n => isNodeMatchSearch(n, debouncedSearchText.value))
-  }
-  return filtered
-})
 
 const selectedPingNode = computed(() => {
   if (!selectedPingNodeUuid.value)
@@ -367,11 +492,12 @@ watch(pingDialogOpen, (open) => {
     pingDialogCleanupTimer = window.setTimeout(() => {
       selectedPingNodeUuid.value = null
       pingDialogCleanupTimer = null
-    }, 280)
+    }, 340)
   }
 })
 
 function handleNodeClick(node: typeof nodesStore.nodes[number]) {
+  closeAppearancePanel(false)
   router.push({ name: 'instance-detail', params: { id: node.uuid } })
 }
 
@@ -405,14 +531,18 @@ function cancelHomeInteractionTasks() {
   searchReorderMotionTimer = null
   searchDebounceTimer = null
   searchReorderMotionActive.value = false
+  isViewSwapping.value = false
   pendingViewMode.value = appStore.nodeViewMode
   debouncedSearchText.value = searchText.value
 }
 
 function resumeHomeStatus() {
-  if (homeActive.value && documentVisibility.value === 'visible') {
+  if (homeActive.value && !appStore.isEditorial && documentVisibility.value === 'visible') {
     resumeClock()
-    resumeExpiryRotation()
+    if (expiringNodes.value.length > 1)
+      resumeExpiryRotation()
+    else
+      pauseExpiryRotation()
   }
   else {
     pauseClock()
@@ -420,14 +550,15 @@ function resumeHomeStatus() {
   }
 }
 
-watch(documentVisibility, () => {
+watch([documentVisibility, () => appStore.isEditorial, () => expiringNodes.value.length], ([visibility]) => {
   resumeHomeStatus()
-  if (documentVisibility.value !== 'visible')
+  if (visibility !== 'visible')
     cancelHomeInteractionTasks()
-})
+}, { immediate: true })
 
 onDeactivated(() => {
   homeActive.value = false
+  setSharedPingPollingPaused(true)
   cancelHomeInteractionTasks()
   pingDialogOpen.value = false
   selectedPingNodeUuid.value = null
@@ -439,19 +570,21 @@ onDeactivated(() => {
 })
 
 onBeforeUnmount(() => {
+  if (viewSwapResetTimer !== null) {
+    window.clearTimeout(viewSwapResetTimer)
+    viewSwapResetTimer = null
+  }
   window.removeEventListener('keydown', handleGlobalKeydown)
   homeActive.value = false
+  setSharedPingPollingPaused(false)
   cancelHomeInteractionTasks()
   clearNodeLoadingStateTimer()
 })
 
-function getNodeItemTransitionKey(node: typeof nodesStore.nodes[number]): string {
-  return `${appStore.nodeSelectedGroup}-${node.uuid}`
-}
-
 function getNodeItemTransitionStyle(index: number): Record<string, string> {
   return {
     '--node-item-delay': `${Math.min(index, nodeItemStaggerLimit) * nodeItemStaggerMs}ms`,
+    '--lnl-rise-delay': `${Math.min(index, 11) * 52}ms`,
   }
 }
 
@@ -477,11 +610,11 @@ function clearLeavingNodeRect(element: Element) {
 <template>
   <div class="home-shell-root">
     <EditorialHomeView v-if="appStore.isEditorial" />
-    <div v-else class="home-view">
+    <div v-else class="home-view" :class="{ 'is-motion-reduced': motionReduced }">
       <section
         class="lnl-dashboard-head"
         :class="`is-${appStore.homeHeroLayout}`"
-        :aria-labelledby="appStore.homeHeroLayout === 'hidden' ? undefined : 'overview-title'"
+        aria-labelledby="overview-title"
       >
         <div v-if="appStore.homeHeroLayout !== 'hidden'" class="lnl-dashboard-copy">
           <span class="lnl-kicker">{{ appStore.brandHeroKicker }}</span>
@@ -490,22 +623,26 @@ function clearLeavingNodeRect(element: Element) {
           </h1>
           <p>{{ appStore.brandHeroDescription }}</p>
         </div>
+        <h1 v-else id="overview-title" class="sr-only">
+          {{ appStore.brandHeroTitle }}
+        </h1>
         <dl class="lnl-dashboard-status">
           <div><dt>ONLINE</dt><dd>{{ onlineNodeCount }}<span>/ {{ totalNodeCount }}</span></dd></div>
-          <div><dt>TRANSPORT</dt><dd>{{ appStore.rpcTransportMode.toUpperCase() }}</dd></div>
-          <Transition name="status-rotate" mode="out-in">
-            <div
-              :key="auxiliaryStatus.key"
-              class="lnl-dashboard-status-aux lnl-dashboard-status-aux-inner"
-              :class="{ 'is-urgent': auxiliaryStatus.urgent }"
-            >
-              <dt>{{ auxiliaryStatus.label }}</dt>
-              <DataTooltip as="dd" placement="bottom" :content="auxiliaryStatus.value" class="block" content-class="whitespace-nowrap px-2 py-1 text-[11px]">
-                <span class="lnl-dashboard-status-value">{{ auxiliaryStatus.value }}</span>
-                <small>{{ auxiliaryStatus.meta }}</small>
-              </DataTooltip>
-            </div>
-          </Transition>
+          <div><dt>TRANSPORT</dt><dd>{{ (nodesStore.activeTransport || appStore.rpcTransportMode).toUpperCase() }}</dd></div>
+          <div class="lnl-dashboard-status-aux" :class="{ 'is-urgent': auxiliaryStatus.urgent }">
+            <Transition :name="motionReduced ? undefined : 'status-rotate'" :mode="motionReduced ? undefined : 'out-in'">
+              <div
+                :key="auxiliaryStatus.key"
+                class="lnl-dashboard-status-aux-inner"
+              >
+                <dt>{{ auxiliaryStatus.label }}</dt>
+                <DataTooltip as="dd" portal placement="bottom" :content="auxiliaryStatus.value" class="block" content-class="whitespace-nowrap px-2 py-1 text-[11px]">
+                  <span class="lnl-dashboard-status-value">{{ auxiliaryStatus.value }}</span>
+                  <small>{{ auxiliaryStatus.meta }}</small>
+                </DataTooltip>
+              </div>
+            </Transition>
+          </div>
         </dl>
       </section>
       <div v-if="appStore.connectionError" class="alert lnl-link-interruption px-4">
@@ -518,12 +655,12 @@ function clearLeavingNodeRect(element: Element) {
         </Alert>
       </div>
 
-      <div v-if="appStore.alertEnabled && appStore.alertContent" class="alert px-4">
+      <div v-if="appStore.alertEnabled && (appStore.alertTitle || appStore.alertContent.trim())" class="alert px-4">
         <Alert :class="pickSurfaceClass('border-none bg-background rounded-md', 'border-none bg-background/60 backdrop-blur-xs rounded-md')">
           <AlertTitle v-if="appStore.alertTitle">
             {{ appStore.alertTitle }}
           </AlertTitle>
-          <AlertDescription>
+          <AlertDescription v-if="appStore.alertContent.trim()">
             <MarkdownRenderer :content="appStore.alertContent" />
           </AlertDescription>
         </Alert>
@@ -536,15 +673,15 @@ function clearLeavingNodeRect(element: Element) {
         :transition-key="appStore.nodeSelectedGroup"
       />
 
-      <div class="node-info p-4 pt-0 flex flex-col gap-4 relative z-1 md:pointer-events-none" :class="appStore.earthViewMode === 'hide' && 'pt-4'">
+      <div class="node-info p-4 pt-0 flex flex-col gap-4 relative z-10 md:pointer-events-none" :class="appStore.earthViewMode === 'hide' && 'pt-4'">
         <div class="nodes">
           <Tabs v-model="appStore.nodeSelectedGroup" class="w-full flex-col gap-4">
             <div
               class="lnl-node-toolbar"
               data-vt="node-toolbar"
-              :class="{ 'is-searching': searchOpen, 'is-motion-reduced': appStore.disablePageAnimation }"
+              :class="{ 'is-searching': searchOpen, 'is-motion-reduced': motionReduced }"
             >
-              <div class="lnl-node-tabs overflow-x-auto rounded-sm md:pointer-events-auto">
+              <div class="lnl-node-tabs overflow-x-auto py-1 -my-1 px-1 -mx-1 rounded-sm md:pointer-events-auto">
                 <TabsList :class="pickSurfaceClass('w-max h-8 bg-background/60 rounded-md', 'w-max h-8 bg-background/50 backdrop-blur-xl rounded-md')">
                   <TabsTrigger
                     v-for="g in groups" :key="g.name" :value="g.name"
@@ -589,66 +726,106 @@ function clearLeavingNodeRect(element: Element) {
                   aria-controls="node-search"
                   @click="toggleNodeSearch"
                 >
-                  <Transition name="lnl-icon-swap" mode="out-in" :css="!appStore.disablePageAnimation">
+                  <Transition :name="motionReduced ? undefined : 'lnl-icon-swap'" :mode="motionReduced ? undefined : 'out-in'">
                     <Icon :key="searchOpen ? 'close' : 'open'" :icon="searchOpen ? 'tabler:x' : 'tabler:search'" :width="14" :height="14" />
                   </Transition>
                 </Button>
               </div>
               <div class="lnl-node-search-drawer" :class="{ 'is-open': searchOpen }">
                 <div class="lnl-node-search-drawer-inner">
-                  <div class="lnl-node-search-field">
-                    <Icon icon="tabler:search" :width="15" :height="15" aria-hidden="true" />
+                  <div class="lnl-node-search-field" @keydown="handleSearchKeydown">
+                    <span class="lnl-node-search-icon" aria-hidden="true">
+                      <Icon icon="tabler:search" :width="14" :height="14" />
+                    </span>
                     <Input
                       id="node-search"
                       v-model="searchText"
                       name="node-search"
-                      placeholder="搜索节点名称、地区、系统（快捷键 /）"
+                      placeholder="搜索节点名称、地区、系统..."
                       :tabindex="searchOpen ? 0 : -1"
                       :aria-hidden="!searchOpen"
-                      class="lnl-node-search-input h-9 rounded-[var(--lnl-radius-control)] !border-0 !bg-transparent pl-9 pr-28 !shadow-none !ring-0 focus:!ring-0"
-                      @keydown="handleSearchKeydown"
+                      class="lnl-node-search-input"
                     />
                     <div class="lnl-node-search-trailing">
-                      <button
-                        v-if="searchText"
-                        type="button"
-                        class="lnl-node-search-clear"
-                        aria-label="清空搜索"
-                        :tabindex="searchOpen ? 0 : -1"
-                        @click="clearNodeSearch"
-                      >
-                        <Icon icon="tabler:x" :width="12" :height="12" />
-                      </button>
-                      <span class="lnl-node-search-meta">{{ debouncedSearchText ? `${nodeList.length} 个结果` : `${groupNodeList.length} 个节点` }}</span>
+                      <Transition name="lnl-clear-pop" :css="!motionReduced">
+                        <button
+                          v-if="searchText"
+                          type="button"
+                          class="lnl-node-search-clear"
+                          aria-label="清空搜索"
+                          :tabindex="searchOpen ? 0 : -1"
+                          @click="clearNodeSearch"
+                        >
+                          <Icon icon="tabler:x" :width="12" :height="12" />
+                        </button>
+                      </Transition>
+                      <span
+                        class="lnl-node-search-meta"
+                        :class="{ 'is-filtered': Boolean(debouncedSearchText.trim()) }"
+                      >{{ debouncedSearchText.trim() ? `${nodeList.length} / ${groupNodeList.length}` : `${groupNodeList.length} 个节点` }}</span>
+                      <kbd class="lnl-node-search-kbd hidden sm:inline-flex" aria-hidden="true">ESC</kbd>
                     </div>
                   </div>
                 </div>
               </div>
             </div>
-            <TabsContent :key="appStore.nodeSelectedGroup" :value="appStore.nodeSelectedGroup" class="pointer-events-auto">
+            <div v-if="showFilterBar" class="lnl-filter-bar pointer-events-auto">
+              <div v-if="offlineGroupCount > 0 || appStore.nodeStatusFilter !== 'all'" class="lnl-filter-pills" role="group" aria-label="在线状态筛选">
+                <button type="button" class="lnl-filter-pill" :class="{ 'is-active': appStore.nodeStatusFilter === 'all' }" @click="appStore.nodeStatusFilter = 'all'">
+                  全部
+                </button>
+                <button type="button" class="lnl-filter-pill" :class="{ 'is-active': appStore.nodeStatusFilter === 'online' }" @click="appStore.nodeStatusFilter = 'online'">
+                  在线
+                </button>
+                <button type="button" class="lnl-filter-pill" :class="{ 'is-active': appStore.nodeStatusFilter === 'offline' }" @click="appStore.nodeStatusFilter = 'offline'">
+                  离线 ({{ offlineGroupCount }})
+                </button>
+              </div>
+              <button v-if="appStore.nodeRegionFilter" type="button" class="lnl-filter-chip" @click="appStore.nodeRegionFilter = ''">
+                地区：{{ appStore.nodeRegionFilter }} <span aria-hidden="true">×</span>
+              </button>
+              <button v-if="appStore.nodeTagFilter" type="button" class="lnl-filter-chip" @click="appStore.nodeTagFilter = ''">
+                标签：{{ appStore.nodeTagFilter }} <span aria-hidden="true">×</span>
+              </button>
+              <button v-if="hasHiddenNodes" type="button" class="lnl-filter-pill" :class="{ 'is-active': appStore.nodeShowHidden }" @click="appStore.nodeShowHidden = !appStore.nodeShowHidden">
+                {{ appStore.nodeShowHidden ? '显示隐藏节点' : '已过滤隐藏节点' }}
+              </button>
+              <button v-if="hasActiveSubFilters" type="button" class="lnl-filter-reset" @click="resetEmptyFilter">
+                清除筛选
+              </button>
+              <label v-if="appStore.nodeViewMode === 'card' && groupNodeList.length > 1" class="lnl-card-sort ml-auto">
+                <span class="sr-only">卡片排序</span>
+                <select :value="appStore.nodeSortKey || ''" aria-label="卡片排序" @change="handleCardSortChange">
+                  <option v-for="opt in cardSortOptions" :key="opt.key || 'default'" :value="opt.key">{{ opt.label }}</option>
+                </select>
+              </label>
+            </div>
+            <TabsContent :value="appStore.nodeSelectedGroup" class="pointer-events-auto">
               <Transition
                 v-if="nodeList.length !== 0"
-                name="lnl-view-swap"
-                mode="out-in"
-                :css="!appStore.disablePageAnimation"
+                :name="motionReduced ? undefined : 'lnl-view-swap'"
+                :mode="motionReduced ? undefined : 'out-in'"
+                @after-enter="isViewSwapping = false"
+                @enter-cancelled="isViewSwapping = false"
               >
                 <TransitionGroup
                   v-if="appStore.nodeViewMode === 'card'"
                   key="card"
-                  :appear="!appStore.disablePageAnimation && !shellMorphActive"
-                  :css="!appStore.disablePageAnimation"
+                  :appear="!motionReduced && !shellMorphActive && !isViewSwapping"
+                  :css="!motionReduced"
                   :move-class="nodeMoveClass"
                   name="node-card-switch"
                   tag="div"
-                  class="relative gap-4 grid grid-cols-1 sm:grid-cols-[repeat(auto-fill,minmax(344px,1fr))]"
+                  class="relative gap-4 grid auto-rows-fr grid-cols-1 sm:grid-cols-[repeat(auto-fill,minmax(344px,1fr))]"
                   @before-leave="freezeLeavingNodeRect"
                   @leave-cancelled="clearLeavingNodeRect"
                 >
                   <div
                     v-for="(node, index) in nodeList"
-                    :key="getNodeItemTransitionKey(node)"
+                    :key="node.uuid"
                     :data-vt-node-card="node.uuid"
-                    class="min-w-0"
+                    class="lnl-node-card-item min-w-0"
+                    :class="{ 'is-initial-rise': cardRevealActive }"
                     :style="getNodeItemTransitionStyle(index)"
                   >
                     <NodeCard :node="node" @click="handleNodeClick(node)" @ping-click="handlePingClick" />
@@ -677,8 +854,19 @@ function clearLeavingNodeRect(element: Element) {
                   </span>
                 </div>
               </div>
-              <div v-else class="text-muted-foreground text-center py-8">
-                <Empty description="暂无节点" />
+              <div v-else class="text-muted-foreground text-center py-8 flex flex-col items-center gap-3">
+                <Empty
+                  :description="debouncedSearchText.trim() ? `未找到与“${debouncedSearchText.trim()}”匹配的节点` : appStore.nodeSelectedGroup !== 'all' ? '当前分组暂无节点' : '暂无节点'"
+                />
+                <Button
+                  v-if="debouncedSearchText.trim() || (appStore.nodeSelectedGroup !== 'all' && nodesStore.nodes.length > 0)"
+                  variant="outline"
+                  size="sm"
+                  class="rounded-full text-xs"
+                  @click="resetEmptyFilter"
+                >
+                  {{ debouncedSearchText.trim() ? '清空搜索' : '查看全部节点' }}
+                </Button>
               </div>
             </TabsContent>
           </Tabs>
@@ -689,15 +877,21 @@ function clearLeavingNodeRect(element: Element) {
         <DialogContent
           v-if="selectedPingNode"
           class="lnl-ping-dialog w-[calc(100vw-1rem)] max-w-[1240px] gap-0 overflow-hidden rounded-[var(--lnl-radius-card)] p-0 sm:w-[calc(100vw-2rem)]"
-          :class="[pickSurfaceClass('bg-background', 'bg-background/94'), { 'is-motion-reduced': appStore.disablePageAnimation }]"
+          :class="[pickSurfaceClass('bg-background', 'bg-background/94'), { 'is-motion-reduced': motionReduced }]"
         >
-          <DialogHeader class="lnl-ping-dialog-head flex flex-row items-center pr-12">
-            <span class="lnl-ping-dialog-index" aria-hidden="true">PING</span>
+          <DialogHeader class="lnl-ping-dialog-head flex flex-row items-center gap-3 py-3 pl-[18px] pr-[52px]">
+            <span
+              class="lnl-ping-dialog-index inline-grid size-[38px] shrink-0 place-items-center rounded-[10px] border font-mono text-[10px] font-semibold leading-none tracking-[0.08em]"
+              aria-hidden="true"
+            >PING</span>
             <div class="min-w-0">
-              <span class="lnl-ping-dialog-kicker">NETWORK QUALITY / ACTIVE PROBES</span>
+              <span class="lnl-ping-dialog-kicker mb-[3px] block font-mono text-[9.5px] font-medium leading-[1.3] tracking-[0.13em]">NETWORK QUALITY / ACTIVE PROBES</span>
               <DialogTitle class="truncate text-base font-semibold sm:text-lg">
                 {{ selectedPingNode.name }} 延迟与丢包
               </DialogTitle>
+              <DialogDescription class="sr-only">
+                查看 {{ selectedPingNode.name }} 各探测线路的延迟与丢包历史趋势
+              </DialogDescription>
             </div>
           </DialogHeader>
           <div class="lnl-ping-dialog-body max-h-[calc(92dvh-64px)] overflow-y-auto p-2 sm:p-3">
@@ -764,8 +958,6 @@ function clearLeavingNodeRect(element: Element) {
 }
 
 .lnl-view-mode-btn.is-active {
-  background: color-mix(in srgb, var(--lnl-green) 9%, var(--lnl-surface-raised, var(--background))) !important;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lnl-green) 36%, transparent) !important;
   color: var(--lnl-green) !important;
 }
 
@@ -784,12 +976,13 @@ function clearLeavingNodeRect(element: Element) {
   grid-template-rows: 0fr;
   overflow: hidden;
   pointer-events: none;
-  transition: grid-template-rows var(--lnl-motion-standard) var(--lnl-ease-emphasis);
+  transition: grid-template-rows 220ms var(--lnl-ease-out);
 }
 
 .lnl-node-search-drawer.is-open {
   grid-template-rows: 1fr;
   pointer-events: auto;
+  transition: grid-template-rows var(--lnl-motion-standard) var(--lnl-ease-emphasis);
 }
 
 .lnl-node-search-drawer-inner {
@@ -800,59 +993,88 @@ function clearLeavingNodeRect(element: Element) {
   min-width: 0;
   box-sizing: border-box;
   justify-content: flex-end;
+  padding: 0 4px;
   overflow: hidden;
   opacity: 0;
   transform: translate3d(0, -8px, 0);
   transition:
-    opacity var(--lnl-motion-fast) ease,
-    transform var(--lnl-motion-standard) var(--lnl-ease-emphasis),
-    padding-top var(--lnl-motion-standard) var(--lnl-ease-emphasis);
+    opacity 150ms ease,
+    transform 220ms var(--lnl-ease-out),
+    padding-top 220ms var(--lnl-ease-out),
+    padding-bottom 220ms var(--lnl-ease-out);
 }
 
 .lnl-node-search-drawer.is-open .lnl-node-search-drawer-inner {
-  padding: 10px 4px 4px;
+  padding: 10px 4px 10px;
   opacity: 1;
   transform: none;
+  transition:
+    opacity var(--lnl-motion-fast) ease,
+    transform var(--lnl-motion-standard) var(--lnl-ease-emphasis),
+    padding-top var(--lnl-motion-standard) var(--lnl-ease-emphasis),
+    padding-bottom var(--lnl-motion-standard) var(--lnl-ease-emphasis);
 }
 
 .lnl-node-search-field {
   position: relative;
   display: flex;
-  flex: 0 1 720px;
-  width: clamp(280px, 52vw, 720px);
+  flex: 0 1 620px;
+  width: clamp(280px, 52vw, 620px);
   max-width: calc(100% - 8px);
   min-width: 0;
+  min-height: 44px;
   box-sizing: border-box;
   align-items: center;
-  border: 1px solid color-mix(in srgb, var(--lnl-line) 82%, var(--foreground) 8%);
-  border-radius: var(--lnl-radius-inner);
-  background: color-mix(in srgb, var(--lnl-surface-raised, var(--card)) 92%, transparent);
-  box-shadow: var(--lnl-shadow-soft, 0 8px 24px rgb(0 0 0 / 8%));
+  gap: 8px;
+  padding: 4px 10px 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--lnl-line) 86%, var(--foreground) 10%);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--lnl-surface-raised, var(--card)) 94%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 5%),
+    var(--lnl-shadow-soft, 0 8px 24px rgb(0 0 0 / 8%));
+  transition:
+    border-color 160ms ease,
+    box-shadow 180ms ease,
+    background-color 160ms ease;
 }
 
-.lnl-node-search-field > svg {
-  position: absolute;
-  z-index: 1;
-  left: 12px;
-  color: var(--lnl-green);
+.lnl-node-search-icon {
+  display: inline-grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  place-items: center;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--lnl-surface-inner) 84%, transparent);
+  color: var(--muted-foreground);
+  transition:
+    background-color 160ms ease,
+    color 160ms ease;
 }
 
 .lnl-node-search-field:focus-within {
-  border-color: color-mix(in srgb, var(--lnl-green) 56%, var(--lnl-line));
+  border-color: color-mix(in srgb, var(--lnl-green) 62%, var(--lnl-line));
   box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--lnl-green) 22%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--lnl-green) 16%, transparent),
     var(--lnl-shadow-soft, 0 8px 24px rgb(0 0 0 / 8%));
 }
 
+.lnl-node-search-field:focus-within .lnl-node-search-icon {
+  background: color-mix(in srgb, var(--lnl-green) 14%, transparent);
+  color: var(--lnl-green);
+}
+
 .lnl-node-search-trailing {
-  position: absolute;
-  right: 10px;
+  position: static;
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
 
 .lnl-node-search-clear {
+  position: relative;
   display: inline-grid;
   width: 22px;
   height: 22px;
@@ -868,9 +1090,22 @@ function clearLeavingNodeRect(element: Element) {
     transform 120ms var(--lnl-ease-out);
 }
 
-.lnl-node-search-clear:hover {
-  background: color-mix(in srgb, var(--lnl-green) 16%, transparent);
-  color: var(--lnl-green);
+.lnl-node-search-clear::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+
+.lnl-node-search-clear:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--lnl-green) 46%, transparent);
+  outline-offset: 1px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lnl-node-search-clear:hover {
+    background: color-mix(in srgb, var(--lnl-green) 16%, transparent);
+    color: var(--lnl-green);
+  }
 }
 
 .lnl-node-search-clear:active {
@@ -878,9 +1113,52 @@ function clearLeavingNodeRect(element: Element) {
 }
 
 .lnl-node-search-meta {
+  padding: 4px 8px;
+  border: 1px solid var(--lnl-line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--lnl-surface-inner) 78%, transparent);
   color: var(--muted-foreground);
-  font-size: 11px;
+  font: 600 10.5px/1 var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
   white-space: nowrap;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease;
+}
+
+.lnl-node-search-meta.is-filtered {
+  border-color: color-mix(in srgb, var(--lnl-green) 36%, var(--lnl-line));
+  background: color-mix(in srgb, var(--lnl-green) 13%, transparent);
+  color: var(--lnl-green);
+}
+
+.lnl-node-search-kbd {
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--lnl-line);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--lnl-surface-inner) 82%, transparent);
+  color: var(--muted-foreground);
+  font: 600 9.5px/1 var(--font-mono);
+  letter-spacing: 0.04em;
+}
+
+.lnl-clear-pop-enter-active,
+.lnl-clear-pop-leave-active {
+  transition:
+    opacity 130ms ease,
+    transform 150ms var(--lnl-ease-out);
+}
+
+.lnl-clear-pop-enter-from,
+.lnl-clear-pop-leave-to {
+  opacity: 0;
+  transform: scale(0.78);
 }
 
 .lnl-node-toolbar {
@@ -919,6 +1197,7 @@ function clearLeavingNodeRect(element: Element) {
 
 .lnl-view-segmented {
   position: relative;
+  isolation: isolate;
   display: inline-grid;
   grid-template-columns: repeat(2, 28px);
   gap: 2px;
@@ -941,8 +1220,77 @@ function clearLeavingNodeRect(element: Element) {
     inset 0 0 0 1px color-mix(in srgb, var(--lnl-green) 28%, transparent),
     0 1px 3px rgb(0 0 0 / 8%);
   transform: translate3d(calc(var(--view-index, 0) * 30px), 0, 0);
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 260ms var(--lnl-ease-spring, cubic-bezier(0.34, 1.32, 0.64, 1));
   pointer-events: none;
+}
+
+.lnl-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 8px;
+}
+
+.lnl-filter-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lnl-filter-pill,
+.lnl-filter-chip,
+.lnl-filter-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--lnl-line);
+  border-radius: 999px;
+  background: var(--lnl-surface-inner);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    color 150ms var(--lnl-ease-out),
+    border-color 150ms var(--lnl-ease-out),
+    background-color 150ms var(--lnl-ease-out),
+    transform 120ms var(--lnl-ease-out);
+}
+
+.lnl-filter-pill:active,
+.lnl-filter-chip:active {
+  transform: scale(0.96);
+}
+
+.lnl-filter-pill.is-active,
+.lnl-filter-chip {
+  border-color: color-mix(in srgb, var(--lnl-green) 42%, var(--lnl-line));
+  background: color-mix(in srgb, var(--lnl-green) 11%, var(--lnl-surface-raised));
+  color: var(--lnl-green);
+}
+
+.lnl-filter-reset {
+  border-style: dashed;
+  background: transparent;
+}
+
+.lnl-card-sort select {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--lnl-line);
+  border-radius: 999px;
+  background: var(--lnl-surface-inner);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.lnl-card-sort select:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--lnl-green) 52%, transparent);
+  outline-offset: 2px;
 }
 
 .lnl-view-mode-btn {
@@ -973,40 +1321,48 @@ function clearLeavingNodeRect(element: Element) {
 }
 
 .lnl-view-swap-enter-active {
-  transition:
-    opacity 220ms ease,
-    transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 120ms var(--lnl-ease-out);
 }
 
 .lnl-view-swap-leave-active {
-  transition:
-    opacity 150ms ease,
-    transform 170ms cubic-bezier(0.4, 0, 1, 1);
+  transition: opacity 140ms var(--lnl-ease-in);
 }
 
-.lnl-view-swap-enter-from {
-  opacity: 0;
-  transform: translate3d(0, 8px, 0);
-}
-
+.lnl-view-swap-enter-from,
 .lnl-view-swap-leave-to {
   opacity: 0;
-  transform: translate3d(0, -6px, 0);
 }
 
 .lnl-node-search-input {
   display: block;
+  flex: 1;
   width: 100%;
   min-width: 0;
+  height: 36px;
+  padding: 0 2px !important;
   border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  outline: 0 !important;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.lnl-node-search-input:focus,
+.lnl-node-search-input:focus-visible {
+  border: 0 !important;
+  background: transparent !important;
   box-shadow: none !important;
   outline: 0 !important;
 }
 
 .lnl-node-search-toggle {
   flex: 0 0 32px;
+  border: 1px solid transparent;
   transition:
     color var(--lnl-motion-fast) ease,
+    border-color var(--lnl-motion-fast) ease,
     background-color var(--lnl-motion-fast) ease,
     transform var(--lnl-motion-standard) var(--lnl-ease-emphasis);
 }
@@ -1016,31 +1372,79 @@ function clearLeavingNodeRect(element: Element) {
 }
 
 .lnl-node-toolbar.is-searching .lnl-node-search-toggle {
+  border-color: color-mix(in srgb, var(--lnl-green) 42%, var(--lnl-line));
+  background: color-mix(in srgb, var(--lnl-green) 10%, transparent);
   color: var(--lnl-green);
-  transform: rotate(90deg);
 }
 
 .lnl-node-toolbar.is-searching .lnl-node-search-toggle:active {
-  transform: rotate(90deg) scale(0.94);
+  transform: scale(0.94);
 }
 
-.node-card-switch-enter-active,
-.node-card-switch-leave-active {
-  transition:
-    opacity 360ms ease,
-    transform 520ms cubic-bezier(0.16, 1, 0.3, 1);
+@media (pointer: coarse) {
+  .lnl-node-search-input {
+    font-size: 16px;
+  }
+
+  .lnl-view-segmented {
+    grid-template-columns: repeat(2, 36px);
+  }
+
+  .lnl-view-segmented-thumb {
+    width: 36px;
+    height: 36px;
+    transform: translate3d(calc(var(--view-index, 0) * 38px), 0, 0);
+  }
+
+  .lnl-view-mode-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .lnl-node-search-toggle {
+    flex: 0 0 40px;
+    width: 40px;
+    height: 40px;
+  }
+}
+
+.lnl-node-card-item {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.lnl-node-card-item.is-initial-rise {
+  animation: lnl-node-rise-up 520ms var(--lnl-rise-delay, 0ms) cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes lnl-node-rise-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0) scale(0.986);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
 }
 
 .node-card-switch-enter-active {
+  transition:
+    opacity 320ms var(--lnl-ease-out),
+    transform 460ms var(--lnl-ease-emphasis);
   transition-delay: var(--node-item-delay, 0ms);
-}
-
-.node-card-switch-move {
-  transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .node-card-switch-leave-active {
   z-index: 0;
+  transition:
+    opacity 190ms var(--lnl-ease-in),
+    transform 220ms var(--lnl-ease-in);
+}
+
+.node-card-switch-move {
+  transition: transform 360ms var(--lnl-ease-out);
 }
 
 .node-card-switch-enter-from {
@@ -1054,6 +1458,10 @@ function clearLeavingNodeRect(element: Element) {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .lnl-node-card-item.is-initial-rise {
+    animation: none;
+  }
+
   .lnl-node-loading-indicator,
   .lnl-node-loading-indicator > svg {
     animation: none;
@@ -1079,6 +1487,8 @@ function clearLeavingNodeRect(element: Element) {
   .lnl-view-segmented-thumb,
   .lnl-icon-swap-enter-active,
   .lnl-icon-swap-leave-active,
+  .lnl-clear-pop-enter-active,
+  .lnl-clear-pop-leave-active,
   .lnl-view-swap-enter-active,
   .lnl-view-swap-leave-active,
   .lnl-view-mode-btn {
@@ -1093,5 +1503,9 @@ function clearLeavingNodeRect(element: Element) {
 .lnl-node-toolbar.is-motion-reduced .lnl-view-segmented-thumb,
 .lnl-node-toolbar.is-motion-reduced .lnl-view-mode-btn {
   transition: none;
+}
+
+.home-view.is-motion-reduced .lnl-node-card-item.is-initial-rise {
+  animation: none;
 }
 </style>

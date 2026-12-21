@@ -1,12 +1,10 @@
 <script setup lang="ts">
-import type { VersionInfo } from '@/utils/api'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useAppStore } from '@/stores/app'
-import { getSharedApi } from '@/utils/api'
 
 const appStore = useAppStore()
 const buildVersion = __BUILD_VERSION__
-const serverVersion = ref<VersionInfo | null>(null)
+const serverVersion = computed(() => appStore.serverVersion)
 const shortServerHash = computed(() => {
   const hash = serverVersion.value?.hash?.trim()
   return hash ? hash.slice(0, 7) : ''
@@ -15,13 +13,8 @@ const showIcp = computed(() => appStore.icpEnabled && appStore.icpNumber)
 const showPolice = computed(() => appStore.policeEnabled && appStore.policeNumber)
 const showFiling = computed(() => showIcp.value || showPolice.value)
 
-onMounted(async () => {
-  try {
-    serverVersion.value = await getSharedApi().getVersion()
-  }
-  catch {
-    // Version text is supplementary.
-  }
+onMounted(() => {
+  void appStore.loadServerVersion()
 })
 </script>
 

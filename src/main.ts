@@ -23,9 +23,20 @@ const app = createApp(App)
 app.use(pinia)
 app.use(router)
 
+const CHUNK_LOAD_ERROR_PATTERN = /Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk/i
+
+router.onError((error) => {
+  const message = error instanceof Error ? error.message : String(error)
+  if (CHUNK_LOAD_ERROR_PATTERN.test(message)) {
+    window.dispatchEvent(new CustomEvent('komari-observatory:boot-failed'))
+  }
+})
+
 app.mount('#app')
 void router.isReady()
-  .catch(() => {
-    // The fallback has already been replaced; keep cache recovery state bounded.
+  .then(() => {
+    window.dispatchEvent(new CustomEvent('komari-observatory:app-mounted'))
   })
-  .then(() => window.dispatchEvent(new CustomEvent('komari-observatory:app-mounted')))
+  .catch(() => {
+    window.dispatchEvent(new CustomEvent('komari-observatory:boot-failed'))
+  })

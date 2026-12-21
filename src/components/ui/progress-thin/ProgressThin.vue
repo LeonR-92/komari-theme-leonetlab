@@ -39,9 +39,9 @@ const statusClass = computed(() => {
     :style="heightStyle"
   >
     <div
-      class="h-full rounded-full transition-[width] duration-300 ease-out"
+      class="h-full w-full origin-left rounded-full transition-transform duration-300 ease-out motion-reduce:transition-none"
       :class="statusClass"
-      :style="{ width: `${clamped}%` }"
+      :style="{ transform: `scaleX(${clamped / 100})` }"
     />
   </div>
 </template>

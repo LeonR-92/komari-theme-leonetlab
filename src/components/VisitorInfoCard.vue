@@ -2,6 +2,7 @@
 import { Icon } from '@iconify/vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useMotionPreference } from '@/composables/useMotionPreference'
+import { useAppStore } from '@/stores/app'
 import { detectVisitorClient } from '@/utils/clientDetection'
 
 const props = defineProps<{
@@ -9,6 +10,7 @@ const props = defineProps<{
   presentOnReady: boolean
 }>()
 
+const appStore = useAppStore()
 const { motionReduced } = useMotionPreference()
 const VISITOR_PRESENTATION_SESSION_KEY = `komari-observatory:visitor-presentation:${__BUILD_VERSION__}`
 const VISITOR_GEO_CACHE_KEY = 'komari-observatory:visitor-geo:v1'
@@ -109,8 +111,20 @@ const presentationActive = computed(() => ['entering', 'scanning', 'verified', '
 const isExpanded = computed(() => expand.value || presentationActive.value)
 const keepExpandedRows = computed(() => isExpanded.value)
 
+const ISO_COUNTRY_CODE_PATTERN = /^[A-Z]{2}$/
+
+function normalizeCountryCode(value: unknown): string {
+  if (typeof value !== 'string')
+    return ''
+  const upper = value.trim().toUpperCase()
+  return ISO_COUNTRY_CODE_PATTERN.test(upper) ? upper : ''
+}
+
 const subtitle = computed(() => loading.value ? '检测中' : location.value || '网络访客')
-const flagSrc = computed(() => countryCode.value ? `/images/flags/${countryCode.value}.svg` : '')
+const flagSrc = computed(() => {
+  const code = normalizeCountryCode(countryCode.value)
+  return code ? `/images/flags/${code}.svg` : ''
+})
 const displayIp = computed(() => isExpanded.value ? ip.value : maskIpForCollapsedState(ip.value))
 const greeting = computed(() => getTimeGreeting(new Date()))
 
@@ -219,8 +233,15 @@ function startPresentation() {
 watch([() => props.introComplete, motionReduced], startPresentation, { immediate: true })
 
 function handleToggle() {
-  if (presentationActive.value)
+  if (presentationState.value === 'morphing')
     return
+  if (presentationActive.value) {
+    const runId = ++presentationRun
+    clearPresentationTimer()
+    presentationState.value = 'morphing'
+    presentationTimer = window.setTimeout(settlePresentation, 460, runId)
+    return
+  }
   expand.value = !expand.value
 }
 
@@ -327,6 +348,7 @@ function isValidIpv6Segment(segment: string, index: number, segments: string[]):
 let visitorGeoDeadline = Number.POSITIVE_INFINITY
 let visitorGeoRun = 0
 let visitorGeoController: AbortController | null = null
+let stopVisitorPublicWatch: (() => void) | null = null
 
 async function fetchJson<T>(url: string, timeoutMs: number): Promise<T> {
   const remainingBudget = Math.max(1, visitorGeoDeadline - performance.now())
@@ -338,6 +360,8 @@ async function fetchJson<T>(url: string, timeoutMs: number): Promise<T> {
   try {
     const response = await fetch(url, {
       signal: controller.signal,
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
     })
     if (!response.ok) {
       throw new Error(`Request failed: ${response.status}`)
@@ -445,7 +469,9 @@ async function fetchVisitorGeo(run: number): Promise<VisitorGeoData | null> {
           data.location?.country || data.datacenter?.country,
           data.location?.city || data.location?.state || data.datacenter?.city || data.datacenter?.region,
         ].filter(Boolean).join(' · ') || '未知位置',
-        countryCode: data.location?.country_code || data.asn?.country || data.datacenter?.country || '',
+        countryCode: normalizeCountryCode(data.location?.country_code)
+          || normalizeCountryCode(data.asn?.country)
+          || normalizeCountryCode(data.datacenter?.country),
       }
     },
     async (): Promise<VisitorGeoData> => {
@@ -537,37 +563,63 @@ onMounted(() => {
     countryCode.value = cached.countryCode.toUpperCase()
     loading.value = false
     document.addEventListener('visibilitychange', handleVisibilityChange)
+    document.addEventListener('keydown', handleDocumentKeydown)
     return
   }
 
-  void fetchVisitorGeo(run).then((geo) => {
-    if (run !== visitorGeoRun)
+  let geoTriggered = false
+
+  const startGeoFetch = () => {
+    if (geoTriggered || run !== visitorGeoRun)
       return
-    if (!geo) {
-      ip.value = '识别失败'
-      isp.value = '网络识别暂不可用'
-      asn.value = '未知'
-      return
-    }
-    const normalized: VisitorGeoData = {
-      ip: geo.ip,
-      isp: geo.isp,
-      asn: geo.asn,
-      location: geo.location,
-      countryCode: geo.countryCode.toUpperCase(),
-    }
-    writeCachedVisitorGeo(normalized)
-    ip.value = normalized.ip
-    isp.value = normalized.isp
-    asn.value = normalized.asn
-    location.value = normalized.location
-    countryCode.value = normalized.countryCode
-  }).finally(() => {
-    if (run === visitorGeoRun)
-      loading.value = false
-  })
+    geoTriggered = true
+    stopVisitorPublicWatch?.()
+    stopVisitorPublicWatch = null
+
+    void fetchVisitorGeo(run).then((geo) => {
+      if (run !== visitorGeoRun)
+        return
+      if (!geo) {
+        ip.value = '识别失败'
+        isp.value = '网络识别暂不可用'
+        asn.value = '未知'
+        return
+      }
+      const normalized: VisitorGeoData = {
+        ip: geo.ip,
+        isp: geo.isp,
+        asn: geo.asn,
+        location: geo.location,
+        countryCode: geo.countryCode.toUpperCase(),
+      }
+      writeCachedVisitorGeo(normalized)
+      ip.value = normalized.ip
+      isp.value = normalized.isp
+      asn.value = normalized.asn
+      location.value = normalized.location
+      countryCode.value = normalized.countryCode
+    }).finally(() => {
+      if (run === visitorGeoRun)
+        loading.value = false
+    })
+  }
+
+  // Defer third-party GeoIP lookup until public settings confirm the site is not redirecting to /admin.
+  if (appStore.publicSettings != null && (!appStore.publicSettings.private_site || appStore.isLoggedIn)) {
+    startGeoFetch()
+  }
+  else {
+    stopVisitorPublicWatch = watch(
+      () => [appStore.publicSettings, appStore.isLoggedIn] as const,
+      ([settings, loggedIn]) => {
+        if (settings != null && (!settings.private_site || loggedIn))
+          startGeoFetch()
+      },
+    )
+  }
 
   document.addEventListener('visibilitychange', handleVisibilityChange)
+  document.addEventListener('keydown', handleDocumentKeydown)
 })
 
 function handleVisibilityChange() {
@@ -575,13 +627,32 @@ function handleVisibilityChange() {
     settlePresentation(presentationRun)
 }
 
+function handleDocumentKeydown(event: KeyboardEvent) {
+  if (
+    event.key !== 'Escape'
+    || event.defaultPrevented
+    || !expand.value
+    || presentationActive.value
+    || document.querySelector('[role="dialog"][data-state="open"]')
+    || document.getElementById('lnl-appearance-panel')
+  ) {
+    return
+  }
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  expand.value = false
+}
+
 onUnmounted(() => {
   visitorGeoRun += 1
+  stopVisitorPublicWatch?.()
+  stopVisitorPublicWatch = null
   visitorGeoController?.abort()
   visitorGeoController = null
   presentationRun += 1
   clearPresentationTimer()
   document.removeEventListener('visibilitychange', handleVisibilityChange)
+  document.removeEventListener('keydown', handleDocumentKeydown)
 })
 </script>
 
@@ -594,6 +665,7 @@ onUnmounted(() => {
       {
         'is-presenting': presentationActive,
         'is-expanded': isExpanded,
+        'is-motion-reduced': motionReduced,
       },
     ]"
     aria-label="访客网络信息"
@@ -664,7 +736,7 @@ onUnmounted(() => {
 <style scoped>
 .lnl-visitor {
   position: fixed;
-  z-index: 30;
+  z-index: var(--lnl-z-visitor, 42);
   left: max(14px, var(--lnl-safe-left, env(safe-area-inset-left, 0px)));
   bottom: max(14px, var(--lnl-safe-bottom, env(safe-area-inset-bottom, 0px)));
   display: flex;
@@ -748,7 +820,6 @@ onUnmounted(() => {
   border-color: color-mix(in srgb, var(--lnl-green) 42%, var(--lnl-line));
   background: var(--background);
   box-shadow: 0 12px 38px rgb(0 0 0 / 18%);
-  will-change: width, height, padding;
 }
 
 .lnl-visitor.is-morphing .lnl-visitor-compact-layer {
@@ -952,11 +1023,26 @@ onUnmounted(() => {
   animation: visitor-scan-beam 1.7s cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 
-.lnl-visitor-trigger:hover,
 .lnl-visitor-trigger:focus-visible,
 .lnl-visitor-trigger.is-expanded {
   border-color: color-mix(in srgb, var(--lnl-green) 48%, var(--lnl-line));
   background: var(--background);
+}
+
+:global(.dark) .lnl-visitor-trigger:focus-visible,
+:global(.dark) .lnl-visitor-trigger.is-expanded {
+  background: var(--lnl-surface-raised);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lnl-visitor-trigger:hover {
+    border-color: color-mix(in srgb, var(--lnl-green) 48%, var(--lnl-line));
+    background: var(--background);
+  }
+
+  :global(.dark) .lnl-visitor-trigger:hover {
+    background: var(--lnl-surface-raised);
+  }
 }
 
 .lnl-visitor-trigger:focus-visible {
@@ -1039,7 +1125,9 @@ onUnmounted(() => {
       background-color 180ms ease,
       opacity 220ms ease,
       transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
-      clip-path 520ms cubic-bezier(0.16, 1, 0.3, 1);
+      clip-path 520ms cubic-bezier(0.16, 1, 0.3, 1),
+      height 400ms cubic-bezier(0.22, 1, 0.36, 1),
+      padding 340ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .lnl-visitor.is-presenting .lnl-visitor-trigger {
@@ -1053,8 +1141,18 @@ onUnmounted(() => {
 
   .lnl-visitor.is-presenting .lnl-visitor-trigger,
   .lnl-visitor.is-expanded .lnl-visitor-trigger {
-    height: min(250px, calc(100vh - 124px));
-    height: min(250px, calc(100dvh - 124px));
+    height: min(
+      250px,
+      calc(
+        100dvh - var(--lnl-safe-top, env(safe-area-inset-top, 0px)) -
+          var(--lnl-safe-bottom, env(safe-area-inset-bottom, 0px)) - 116px
+      )
+    );
+  }
+
+  .lnl-visitor.is-expanded:not(.is-morphing) .lnl-visitor-trigger {
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 
   /* The card is fixed and layout-contained, so one bounded height interpolation
@@ -1071,7 +1169,6 @@ onUnmounted(() => {
       clip-path 520ms cubic-bezier(0.16, 1, 0.3, 1),
       height 440ms cubic-bezier(0.22, 1, 0.36, 1),
       padding 360ms cubic-bezier(0.22, 1, 0.36, 1);
-    will-change: height, padding;
   }
 
   .lnl-visitor-compact-layer {
@@ -1116,12 +1213,31 @@ onUnmounted(() => {
   }
 }
 
+@media (max-height: 460px) {
+  .lnl-visitor.is-expanded:not(.is-morphing) .lnl-visitor-trigger {
+    height: min(
+      238px,
+      calc(
+        100dvh - var(--lnl-safe-top, env(safe-area-inset-top, 0px)) -
+          var(--lnl-safe-bottom, env(safe-area-inset-bottom, 0px)) - 96px
+      )
+    );
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .lnl-visitor-trigger {
     transition: none;
   }
 
   .lnl-visitor,
+  .lnl-visitor-expanded-layer,
+  .lnl-visitor-compact-layer,
+  .lnl-visitor-rows,
+  .lnl-visitor-scan-head,
+  .lnl-visitor-action,
   .lnl-visitor-scan-head i,
   .lnl-visitor-scan-beam {
     transition: none;
@@ -1131,6 +1247,20 @@ onUnmounted(() => {
   .lnl-visitor.is-entering .lnl-visitor-row {
     animation: none;
   }
+}
+
+.lnl-visitor.is-motion-reduced,
+.lnl-visitor.is-motion-reduced .lnl-visitor-trigger,
+.lnl-visitor.is-motion-reduced .lnl-visitor-expanded-layer,
+.lnl-visitor.is-motion-reduced .lnl-visitor-compact-layer,
+.lnl-visitor.is-motion-reduced .lnl-visitor-rows,
+.lnl-visitor.is-motion-reduced .lnl-visitor-scan-head,
+.lnl-visitor.is-motion-reduced .lnl-visitor-action,
+.lnl-visitor.is-motion-reduced .lnl-visitor-scan-head i,
+.lnl-visitor.is-motion-reduced .lnl-visitor-scan-beam,
+.lnl-visitor.is-motion-reduced .lnl-visitor-row {
+  transition: none;
+  animation: none;
 }
 
 .lnl-visitor-row-icon {

@@ -17,6 +17,7 @@ let frame = 0
 let pointerListenersBound = false
 let lastFrameAt = 0
 let initialized = false
+let textSelecting = false
 let targetX = -100
 let targetY = -100
 let ringX = -100
@@ -28,7 +29,7 @@ const POSITION_EPSILON = 0.5
 const RING_RETENTION = 0.8
 const DOT_RETENTION = 0.2
 const TEXT_TARGET_SELECTOR = 'input, textarea, select, [contenteditable="true"], [data-native-cursor]'
-const INTERACTIVE_TARGET_SELECTOR = 'a, button, [role="button"], [role="link"], [role="tab"], [role="menuitemradio"], [role="option"], [role="switch"], [data-slot="tabs-trigger"], [tabindex]:not([tabindex="-1"]), .node-card, [data-custom-cursor="interactive"]'
+const INTERACTIVE_TARGET_SELECTOR = 'a, button, [role="button"], [role="link"], [role="tab"], [role="menuitemradio"], [role="option"], [role="switch"], [data-slot="tabs-trigger"], [tabindex]:not([tabindex="-1"]), .node-card, .lnl-node-row, .ed-node-card, .ed-list-row, [data-custom-cursor="interactive"]'
 
 function stopFrame() {
   if (frame)
@@ -62,10 +63,16 @@ function animateCursor(timestamp: number) {
     || Math.abs(targetY - ringY) >= POSITION_EPSILON
     || Math.abs(targetX - dotX) >= POSITION_EPSILON
     || Math.abs(targetY - dotY) >= POSITION_EPSILON
-  if (unsettled)
+  if (unsettled) {
     frame = window.requestAnimationFrame(animateCursor)
-  else
+  }
+  else {
+    ringX = dotX = targetX
+    ringY = dotY = targetY
+    writePosition(ringRef.value, ringX, ringY)
+    writePosition(dotRef.value, dotX, dotY)
     lastFrameAt = 0
+  }
 }
 
 function scheduleFrame() {
@@ -79,6 +86,7 @@ function resetCursorState() {
   grabbing.value = false
   interactive.value = false
   initialized = false
+  textSelecting = false
   stopFrame()
   document.documentElement.classList.remove('lnl-text-selecting')
 }
@@ -114,6 +122,12 @@ function handlePointerMove(event: PointerEvent) {
     return
   }
 
+  if (textSelecting && (event.buttons & 1) !== 0) {
+    visible.value = false
+    return
+  }
+  textSelecting = false
+
   document.documentElement.classList.remove('lnl-text-selecting')
   targetX = event.clientX
   targetY = event.clientY
@@ -140,12 +154,14 @@ function handlePointerDown(event: PointerEvent) {
 function handlePointerUp() {
   pressed.value = false
   grabbing.value = false
+  textSelecting = false
   document.documentElement.classList.remove('lnl-text-selecting')
 }
 
 function handleSelectStart() {
   if (!enabled.value)
     return
+  textSelecting = true
   visible.value = false
   document.documentElement.classList.add('lnl-text-selecting')
 }
@@ -215,13 +231,21 @@ onUnmounted(() => {
         'is-interactive': interactive,
         'is-pressed': pressed,
         'is-grabbing': grabbing,
+        'is-editorial': appStore.isEditorial,
+        'is-dark': appStore.isDark,
       }"
       aria-hidden="true"
     />
     <i
       ref="dotRef"
       class="lnl-custom-cursor-dot"
-      :class="{ 'is-visible': visible, 'is-pressed': pressed }"
+      :class="{
+        'is-visible': visible,
+        'is-interactive': interactive,
+        'is-pressed': pressed,
+        'is-editorial': appStore.isEditorial,
+        'is-dark': appStore.isDark,
+      }"
       aria-hidden="true"
     />
   </template>
@@ -231,13 +255,12 @@ onUnmounted(() => {
 .lnl-custom-cursor-ring,
 .lnl-custom-cursor-dot {
   position: fixed;
-  z-index: 2147483000;
+  z-index: var(--lnl-z-cursor, 2147483000);
   top: 0;
   left: 0;
   pointer-events: none;
   border-radius: 50%;
   opacity: 0;
-  will-change: translate, opacity;
 }
 
 .lnl-custom-cursor-ring {
@@ -249,11 +272,11 @@ onUnmounted(() => {
   box-shadow: 0 0 22px color-mix(in srgb, var(--lnl-green) 7%, transparent);
   scale: 1;
   transition:
-    scale 350ms var(--lnl-ease-emphasis),
-    border-color 350ms ease,
-    background-color 350ms ease,
-    box-shadow 350ms ease,
-    opacity 180ms ease;
+    scale 200ms var(--lnl-ease-emphasis),
+    border-color 220ms ease,
+    background-color 220ms ease,
+    box-shadow 220ms ease,
+    opacity 160ms ease;
 }
 
 .lnl-custom-cursor-dot {
@@ -264,8 +287,10 @@ onUnmounted(() => {
   box-shadow: 0 0 10px color-mix(in srgb, var(--lnl-green) 48%, transparent);
   scale: 1;
   transition:
-    scale 180ms var(--lnl-ease-out),
-    opacity 160ms ease;
+    scale 160ms var(--lnl-ease-out),
+    background-color 220ms ease,
+    box-shadow 220ms ease,
+    opacity 150ms ease;
 }
 
 .lnl-custom-cursor-ring.is-visible,
@@ -282,14 +307,24 @@ onUnmounted(() => {
 
 .lnl-custom-cursor-ring.is-pressed {
   scale: 0.82;
-  transition-duration: 110ms;
+  transition:
+    scale 110ms var(--lnl-ease-out),
+    border-color 220ms var(--lnl-ease-out),
+    background-color 220ms var(--lnl-ease-out),
+    box-shadow 220ms var(--lnl-ease-out),
+    opacity 160ms var(--lnl-ease-out);
 }
 
 .lnl-custom-cursor-ring.is-interactive.is-pressed {
   border-color: var(--lnl-green);
   background: color-mix(in srgb, var(--lnl-green) 15%, transparent);
   scale: 1.18;
-  transition-duration: 110ms;
+  transition:
+    scale 110ms var(--lnl-ease-out),
+    border-color 220ms var(--lnl-ease-out),
+    background-color 220ms var(--lnl-ease-out),
+    box-shadow 220ms var(--lnl-ease-out),
+    opacity 160ms var(--lnl-ease-out);
 }
 
 .lnl-custom-cursor-ring.is-grabbing {
@@ -299,21 +334,69 @@ onUnmounted(() => {
 
 .lnl-custom-cursor-dot.is-pressed {
   scale: 1.62;
-  transition-duration: 110ms;
+  transition:
+    scale 110ms var(--lnl-ease-out),
+    background-color 220ms var(--lnl-ease-out),
+    box-shadow 220ms var(--lnl-ease-out),
+    opacity 150ms var(--lnl-ease-out);
 }
 
-:global(html.lnl-custom-cursor-active body),
-:global(html.lnl-custom-cursor-active a),
-:global(html.lnl-custom-cursor-active button),
-:global(html.lnl-custom-cursor-active [role='button']),
-:global(html.lnl-custom-cursor-active [role='link']),
-:global(html.lnl-custom-cursor-active [role='tab']),
-:global(html.lnl-custom-cursor-active [role='menuitemradio']),
-:global(html.lnl-custom-cursor-active [role='option']),
-:global(html.lnl-custom-cursor-active [role='switch']),
-:global(html.lnl-custom-cursor-active [data-slot='tabs-trigger']),
-:global(html.lnl-custom-cursor-active .node-card),
-:global(html.lnl-custom-cursor-active .node-earth-globe) {
+.lnl-custom-cursor-ring.is-editorial {
+  border-color: color-mix(in srgb, var(--ed-accent-deep) 78%, var(--ed-ink));
+  background: color-mix(in srgb, var(--ed-accent) 6%, transparent);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--ed-accent) 16%, transparent);
+}
+
+.lnl-custom-cursor-ring.is-editorial.is-dark {
+  border-color: color-mix(in srgb, var(--ed-accent) 82%, var(--ed-ink));
+  background: color-mix(in srgb, var(--ed-accent) 8%, transparent);
+  box-shadow: 0 0 24px color-mix(in srgb, var(--ed-accent) 20%, transparent);
+}
+
+.lnl-custom-cursor-dot.is-editorial {
+  background: var(--ed-accent-deep);
+  box-shadow:
+    0 0 0 1.5px color-mix(in srgb, var(--ed-bg) 82%, transparent),
+    0 0 8px color-mix(in srgb, var(--ed-accent) 34%, transparent);
+}
+
+.lnl-custom-cursor-dot.is-editorial.is-dark {
+  background: var(--ed-accent);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--ed-accent) 52%, transparent);
+}
+
+.lnl-custom-cursor-dot.is-editorial.is-interactive {
+  scale: 0.78;
+}
+
+.lnl-custom-cursor-dot.is-editorial.is-pressed {
+  scale: 1.55;
+}
+
+.lnl-custom-cursor-ring.is-editorial.is-interactive {
+  border-color: var(--ed-accent);
+  background: color-mix(in srgb, var(--ed-accent) 12%, transparent);
+  box-shadow: 0 0 28px color-mix(in srgb, var(--ed-accent) 18%, transparent);
+  scale: calc(54 / 36);
+}
+
+.lnl-custom-cursor-ring.is-editorial.is-interactive.is-pressed {
+  border-color: var(--ed-accent-deep);
+  background: color-mix(in srgb, var(--ed-accent) 18%, transparent);
+  scale: 1.18;
+}
+
+.lnl-custom-cursor-ring.is-editorial.is-dark.is-interactive.is-pressed {
+  border-color: var(--ed-accent);
+}
+
+.lnl-custom-cursor-ring.is-editorial.is-grabbing {
+  border-color: color-mix(in srgb, var(--ed-accent) 86%, var(--ed-ink));
+  background: color-mix(in srgb, var(--ed-accent) 14%, transparent);
+}
+
+:global(html.lnl-custom-cursor-active),
+:global(html.lnl-custom-cursor-active *) {
   cursor: none !important;
 }
 

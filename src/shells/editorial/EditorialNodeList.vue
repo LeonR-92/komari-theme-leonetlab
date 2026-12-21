@@ -1,30 +1,37 @@
 <script setup lang="ts">
 import type { NodeData } from '@/stores/nodes'
 import { Icon } from '@iconify/vue'
-import { watch } from 'vue'
+import { computed, watch } from 'vue'
 import BillingPeriodPicker from '@/components/BillingPeriodPicker.vue'
 import { DataTooltip } from '@/components/ui/data-tooltip'
+import { useAppearanceController } from '@/composables/useAppearanceController'
 import { useFinanceRates } from '@/composables/useFinanceRates'
 import { useMotionPreference } from '@/composables/useMotionPreference'
+import { useStaggeredReveal } from '@/composables/useStaggeredReveal'
 import EditorialPingCell from '@/shells/editorial/EditorialPingCell.vue'
 import { useAppStore } from '@/stores/app'
-import { formatNodeRecurringCost, formatRecurringCostTooltip } from '@/utils/financeHelper'
+import { formatNodeRecurringCost, formatRecurringCostTooltip, resolveCurrency } from '@/utils/financeHelper'
 import {
   formatBytesPerSecondWithConfig,
   formatBytesWithConfig,
   formatDateTime,
+  formatTrafficCycleCountdown,
   formatTrafficCycleLabel,
   formatTrafficCycleShortBadge,
+  formatTrafficLimitPolicy,
   formatUptimeWithFormat,
   getStatus,
 } from '@/utils/helper'
-import { MOBILE_NO_MOVE_CLASS } from '@/utils/mobilePerf'
+import { isMobileLike, MOBILE_NO_MOVE_CLASS } from '@/utils/mobilePerf'
 import { getOSImage, getOSName } from '@/utils/osImageHelper'
 import { getRegionDisplayName, getRegionFlagUrl } from '@/utils/regionHelper'
+import { getDaysUntilExpired, getExpireStatus, getExpireTextClass } from '@/utils/tagHelper'
+import { useVisibleMinuteClock } from '@/utils/visibleMinuteClock'
 
 const props = defineProps<{
   nodes: NodeData[]
   transitionKey?: string
+  suppressAppear?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -33,7 +40,9 @@ const emit = defineEmits<{
 }>()
 
 const appStore = useAppStore()
+const minuteClock = useVisibleMinuteClock()
 const { motionReduced } = useMotionPreference()
+const { shellMorphActive } = useAppearanceController()
 const { rates: exchangeRates, conversionAvailable, ensureFinanceRates } = useFinanceRates()
 
 const METRIC_WHITESPACE_PATTERN = /\s+/g
@@ -41,8 +50,40 @@ const compactMetric = (value: string) => value.replace(METRIC_WHITESPACE_PATTERN
 const formatBytes = (bytes: number) => compactMetric(formatBytesWithConfig(bytes, appStore.byteDecimals))
 const formatBytesPerSecond = (bytes: number) => compactMetric(formatBytesPerSecondWithConfig(bytes, appStore.byteDecimals))
 
+type EditorialSortKey = '' | 'name' | 'status' | 'cpu' | 'mem' | 'disk' | 'rate' | 'traffic'
+
+interface EditorialColumnConfig {
+  key: EditorialSortKey | 'ping' | 'finance'
+  label: string
+  sortable: boolean
+  alignRight?: boolean
+}
+
+const columns: EditorialColumnConfig[] = [
+  { key: 'name', label: '节点', sortable: true },
+  { key: 'status', label: '状态', sortable: true },
+  { key: 'cpu', label: 'CPU', sortable: true },
+  { key: 'mem', label: '内存', sortable: true },
+  { key: 'disk', label: '磁盘', sortable: true },
+  { key: 'rate', label: '实时吞吐', sortable: true },
+  { key: 'traffic', label: '累计流量', sortable: true },
+  { key: 'ping', label: '网络质量', sortable: false },
+  { key: 'finance', label: '费用', sortable: false, alignRight: true },
+]
+
+const sortKey = computed<EditorialSortKey>(() => (appStore.nodeSortKey || '') as EditorialSortKey)
+const sortDir = computed<1 | -1>(() => appStore.nodeSortOrder === 'desc' ? -1 : 1)
+const mobileSortOptions: Array<{ key: EditorialSortKey, label: string }> = [
+  { key: '', label: '默认' },
+  { key: 'name', label: '名称' },
+  { key: 'status', label: '状态' },
+  { key: 'cpu', label: 'CPU' },
+  { key: 'mem', label: '内存' },
+  { key: 'rate', label: '速率' },
+]
+
 function formatPercent(value: number, total: number): number {
-  if (!total)
+  if (!(total > 0))
     return 0
   return Math.min(100, Math.max(0, (value / total) * 100))
 }
@@ -57,6 +98,123 @@ function getTrafficUsed(node: NodeData): number {
     case 'sum':
     default: return net_total_up + net_total_down
   }
+}
+
+const sortedNodes = computed(() => {
+  const list = [...props.nodes]
+  const key = sortKey.value
+  if (!key)
+    return list
+  const dir = sortDir.value
+  return list.sort((a, b) => {
+    switch (key) {
+      case 'name': {
+        const va = (a.name || '').toLowerCase()
+        const vb = (b.name || '').toLowerCase()
+        return dir * (va < vb ? -1 : va > vb ? 1 : 0)
+      }
+      case 'status':
+        return dir * (((a.online ? 1 : 0) - (b.online ? 1 : 0)) || ((a.uptime ?? 0) - (b.uptime ?? 0)))
+      case 'cpu':
+        return dir * ((a.cpu ?? 0) - (b.cpu ?? 0))
+      case 'mem':
+        return dir * (formatPercent(a.ram ?? 0, a.mem_total ?? 0) - formatPercent(b.ram ?? 0, b.mem_total ?? 0))
+      case 'disk':
+        return dir * (formatPercent(a.disk ?? 0, a.disk_total ?? 0) - formatPercent(b.disk ?? 0, b.disk_total ?? 0))
+      case 'rate':
+        return dir * (((a.net_out ?? 0) + (a.net_in ?? 0)) - ((b.net_out ?? 0) + (b.net_in ?? 0)))
+      case 'traffic':
+        return dir * (getTrafficUsed(a) - getTrafficUsed(b))
+      default:
+        return 0
+    }
+  })
+})
+
+const { revealActive: rowRevealActive, cancelReveal: cancelRowReveal } = useStaggeredReveal({
+  itemCount: () => sortedNodes.value.length,
+  isReady: () => true,
+  introActive: () => appStore.introActive,
+  motionReduced,
+  suppressed: () => shellMorphActive.value,
+  triggerKey: () => props.transitionKey ?? '',
+  stepMs: 38,
+  maxSteps: 14,
+  durationMs: 440,
+})
+
+function applyMobileSort(key: EditorialSortKey) {
+  cancelRowReveal()
+  if (!key) {
+    appStore.nodeSortKey = null
+    appStore.nodeSortOrder = 'asc'
+    return
+  }
+  if (appStore.nodeSortKey === key) {
+    if (appStore.nodeSortOrder === 'asc') {
+      appStore.nodeSortOrder = 'desc'
+    }
+    else {
+      appStore.nodeSortKey = null
+      appStore.nodeSortOrder = 'asc'
+    }
+  }
+  else {
+    appStore.nodeSortKey = key
+    appStore.nodeSortOrder = key === 'name' ? 'asc' : 'desc'
+  }
+}
+
+function handleSort(col: EditorialColumnConfig) {
+  if (!col.sortable)
+    return
+  cancelRowReveal()
+  const nextKey = col.key as EditorialSortKey
+  if (appStore.nodeSortKey === nextKey) {
+    if (appStore.nodeSortOrder === 'asc') {
+      appStore.nodeSortOrder = 'desc'
+    }
+    else {
+      appStore.nodeSortKey = null
+      appStore.nodeSortOrder = 'asc'
+    }
+  }
+  else {
+    appStore.nodeSortKey = nextKey
+    appStore.nodeSortOrder = nextKey === 'name' ? 'asc' : 'desc'
+  }
+}
+
+function getTrafficCycleLabel(node: NodeData): string | null {
+  return formatTrafficCycleLabel(
+    node.traffic_cycle_mode,
+    node.traffic_reset_day,
+    node.traffic_cycle_start,
+    node.traffic_cycle_end,
+    node.traffic_calibrated,
+    node.traffic_timezone || appStore.publicSettings?.traffic_default_timezone,
+    node.traffic_fixed_days,
+  )
+}
+
+function freezeLeavingRowRect(element: Element) {
+  if (motionReduced.value || isMobileLike)
+    return
+  const item = element as HTMLElement
+  const { offsetHeight, offsetLeft, offsetTop, offsetWidth } = item
+  item.style.position = 'absolute'
+  item.style.inset = 'auto'
+  item.style.top = `${offsetTop}px`
+  item.style.left = `${offsetLeft}px`
+  item.style.width = `${offsetWidth}px`
+  item.style.height = `${offsetHeight}px`
+  item.style.pointerEvents = 'none'
+}
+
+function clearLeavingRowRect(element: Element) {
+  const item = element as HTMLElement
+  for (const property of ['position', 'inset', 'top', 'left', 'width', 'height', 'pointer-events'])
+    item.style.removeProperty(property)
 }
 
 function liveStateLabel(node: NodeData): string {
@@ -75,6 +233,21 @@ function toneClass(status: string): string {
   return 'is-ok'
 }
 
+function getExpiryBadge(node: NodeData): { text: string, className: string } | null {
+  if (!node.expired_at)
+    return null
+  const status = getExpireStatus(node.expired_at)
+  const days = getDaysUntilExpired(node.expired_at)
+  const toneClass = node.price === 0 ? '' : getExpireTextClass(node.expired_at)
+  if (status === 'expired')
+    return { text: '已过期', className: toneClass || 'text-destructive' }
+  if (status === 'long_term')
+    return { text: '长期', className: '' }
+  if (status !== 'none' && days !== null)
+    return { text: `余 ${days} 天`, className: toneClass }
+  return null
+}
+
 function costModel(node: NodeData) {
   const cost = formatNodeRecurringCost(
     node,
@@ -83,17 +256,22 @@ function costModel(node: NodeData) {
     appStore.billingDisplayPeriod,
     conversionAvailable.value,
   )
-  const exp = node.expired_at ? ` · 到期 ${formatDateTime(node.expired_at, 'YYYY-MM-DD')}` : ''
+  const formattedExp = formatDateTime(node.expired_at, 'YYYY-MM-DD')
+  const exp = formattedExp !== '-' ? ` · 到期 ${formattedExp}` : ''
   return {
     cost,
     tooltip: `${formatRecurringCostTooltip(cost, appStore.billingDisplayPeriod)}${exp}`,
   }
 }
 
+const needsCurrencyConversion = computed(() => props.nodes.some(node => (
+  Number(node.price) > 0 && resolveCurrency(node.currency) !== appStore.nodeCardCurrency
+)))
+
 watch(
-  () => props.nodes.some(node => Number(node.price) > 0),
-  (hasPriced) => {
-    if (hasPriced)
+  needsCurrencyConversion,
+  (needed) => {
+    if (needed)
       void ensureFinanceRates()
   },
   { immediate: true },
@@ -101,33 +279,67 @@ watch(
 </script>
 
 <template>
-  <div class="ed-list-wrap" :class="{ 'is-motion-reduced': motionReduced }">
-    <div class="ed-list-head" aria-hidden="true">
-      <span>节点</span>
-      <span>状态</span>
-      <span>CPU</span>
-      <span>内存</span>
-      <span>磁盘</span>
-      <span>实时吞吐</span>
-      <span>累计流量</span>
-      <span>网络质量</span>
-      <span class="text-right">费用</span>
+  <div class="ed-list-wrap" :class="{ 'is-motion-reduced': motionReduced, 'is-dark': appStore.isDark }">
+    <div class="ed-list-mobile-sort lg:hidden" role="group" aria-label="移动端排序">
+      <button
+        v-for="item in mobileSortOptions"
+        :key="item.key || 'default'"
+        type="button"
+        class="ed-mobile-sort-pill"
+        :class="{ 'is-active': sortKey === item.key }"
+        :aria-pressed="sortKey === item.key"
+        @click="applyMobileSort(item.key)"
+      >
+        <span>{{ item.label }}</span>
+        <i v-if="item.key && sortKey === item.key" aria-hidden="true">{{ sortDir === 1 ? '↑' : '↓' }}</i>
+      </button>
+    </div>
+
+    <div class="ed-list-head">
+      <div
+        v-for="col in columns"
+        :key="col.key"
+        class="ed-list-head-col"
+        :class="[
+          col.sortable && 'is-sortable',
+          col.sortable && sortKey === col.key && 'is-sorted',
+          col.alignRight && 'justify-end text-right',
+        ]"
+        :role="col.sortable ? 'button' : undefined"
+        :tabindex="col.sortable ? 0 : undefined"
+        :aria-sort="col.sortable ? (sortKey === col.key ? (sortDir === 1 ? 'ascending' : 'descending') : 'none') : undefined"
+        :aria-label="col.sortable ? `按${col.label}排序` : undefined"
+        @click="handleSort(col)"
+        @keydown.enter.prevent="handleSort(col)"
+        @keydown.space.prevent="handleSort(col)"
+      >
+        <span>{{ col.label }}</span>
+        <i
+          v-if="col.sortable"
+          class="ed-sort-indicator"
+          :class="{ 'is-active': sortKey === col.key, 'is-desc': sortKey === col.key && sortDir === -1 }"
+          aria-hidden="true"
+        >{{ sortKey === col.key ? '↑' : '↕' }}</i>
+      </div>
     </div>
 
     <TransitionGroup
       :appear="false"
       :css="!motionReduced"
-      :move-class="MOBILE_NO_MOVE_CLASS"
+      :move-class="isMobileLike ? MOBILE_NO_MOVE_CLASS : 'ed-list-move'"
       name="ed-list"
       tag="div"
-      class="ed-list-rows"
+      class="ed-list-rows relative"
+      @before-leave="freezeLeavingRowRect"
+      @leave-cancelled="clearLeavingRowRect"
     >
       <div
-        v-for="node in props.nodes"
-        :key="`${props.transitionKey ?? 'all'}:${node.uuid}`"
+        v-for="(node, index) in sortedNodes"
+        :key="node.uuid"
         :data-vt-node-row="node.uuid"
         class="ed-list-row"
-        :class="{ 'is-offline': !node.online }"
+        :class="{ 'is-offline': !node.online, 'is-initial-rise': rowRevealActive }"
+        :style="{ '--ed-row-delay': `${Math.min(index, 13) * 38}ms` }"
         role="link"
         tabindex="0"
         :aria-label="`${node.name} 节点详情`"
@@ -149,6 +361,14 @@ watch(
             class="ed-row-os"
           >
           <strong class="ed-serif">{{ node.name }}</strong>
+          <span v-if="appStore.isLoggedIn && node.hidden" class="ed-row-hidden">已隐藏</span>
+          <span
+            v-if="getExpiryBadge(node)"
+            class="ed-row-expiry"
+            :class="getExpiryBadge(node)?.className"
+          >
+            {{ getExpiryBadge(node)?.text }}
+          </span>
         </div>
 
         <div class="ed-cell-status">
@@ -166,7 +386,7 @@ watch(
           <span class="ed-cell-sublabel lg:hidden">CPU</span>
           <b>{{ (node.cpu ?? 0).toFixed(1) }}%</b>
           <div class="ed-row-meter" :class="toneClass(getStatus(node.cpu ?? 0))">
-            <span :style="{ width: node.online ? `${Math.min(100, Math.max(0, node.cpu ?? 0))}%` : '0%' }" />
+            <span :style="{ transform: `scaleX(${node.online ? Math.min(1, Math.max(0, (node.cpu ?? 0) / 100)) : 0})` }" />
           </div>
         </div>
 
@@ -174,7 +394,7 @@ watch(
           <span class="ed-cell-sublabel lg:hidden">内存</span>
           <b>{{ formatPercent(node.ram, node.mem_total).toFixed(1) }}%</b>
           <div class="ed-row-meter" :class="toneClass(getStatus(formatPercent(node.ram, node.mem_total)))">
-            <span :style="{ width: node.online ? `${formatPercent(node.ram, node.mem_total)}%` : '0%' }" />
+            <span :style="{ transform: `scaleX(${node.online ? formatPercent(node.ram, node.mem_total) / 100 : 0})` }" />
           </div>
         </div>
 
@@ -182,35 +402,47 @@ watch(
           <span class="ed-cell-sublabel lg:hidden">磁盘</span>
           <b>{{ formatPercent(node.disk, node.disk_total).toFixed(1) }}%</b>
           <div class="ed-row-meter" :class="toneClass(getStatus(formatPercent(node.disk, node.disk_total)))">
-            <span :style="{ width: node.online ? `${formatPercent(node.disk, node.disk_total)}%` : '0%' }" />
+            <span :style="{ transform: `scaleX(${node.online ? formatPercent(node.disk, node.disk_total) / 100 : 0})` }" />
           </div>
         </div>
 
         <div class="ed-cell-rates">
+          <span class="ed-cell-sublabel lg:hidden">实时吞吐</span>
           <span>↑ {{ formatBytesPerSecond(node.net_out) }}</span>
           <small>↓ {{ formatBytesPerSecond(node.net_in) }}</small>
         </div>
 
         <div class="ed-cell-traffic">
+          <span class="ed-cell-sublabel lg:hidden">累计流量</span>
           <DataTooltip
-            v-if="formatTrafficCycleLabel(node.traffic_cycle_mode, node.traffic_reset_day, node.traffic_cycle_start, node.traffic_cycle_end, node.traffic_calibrated)"
-            :content="formatTrafficCycleLabel(node.traffic_cycle_mode, node.traffic_reset_day, node.traffic_cycle_start, node.traffic_cycle_end, node.traffic_calibrated)!"
+            portal
             placement="top"
-            content-class="whitespace-nowrap px-2 py-1 text-[11px]"
+            content-class="p-2.5 text-[11px]"
           >
             <span class="ed-traffic-text">
               {{ formatBytes(getTrafficUsed(node)) }} / {{ node.traffic_limit > 0 ? formatBytes(node.traffic_limit) : '∞' }}
               <em v-if="formatTrafficCycleShortBadge(node.traffic_cycle_mode)">
                 {{ formatTrafficCycleShortBadge(node.traffic_cycle_mode) }}
               </em>
+              <em v-if="node.traffic_calibrated" class="is-calibrated">已校准</em>
             </span>
+            <template #content>
+              <div class="grid gap-0.5 whitespace-nowrap">
+                <span>↑ {{ formatBytes(node.net_total_up ?? 0) }} · ↓ {{ formatBytes(node.net_total_down ?? 0) }}</span>
+                <span class="text-muted-foreground">计费策略：{{ formatTrafficLimitPolicy(node.traffic_limit_type) }}<template v-if="formatTrafficCycleCountdown(node.traffic_cycle_end, minuteClock)"> · {{ formatTrafficCycleCountdown(node.traffic_cycle_end, minuteClock) }}</template></span>
+                <span
+                  v-if="getTrafficCycleLabel(node)"
+                  class="text-muted-foreground"
+                >
+                  {{ getTrafficCycleLabel(node) }}
+                </span>
+              </div>
+            </template>
           </DataTooltip>
-          <span v-else class="ed-traffic-text">
-            {{ formatBytes(getTrafficUsed(node)) }} / {{ node.traffic_limit > 0 ? formatBytes(node.traffic_limit) : '∞' }}
-          </span>
         </div>
 
         <div class="ed-cell-ping">
+          <span class="ed-cell-sublabel lg:hidden">网络质量</span>
           <button
             type="button"
             class="ed-row-ping-btn"
@@ -221,14 +453,17 @@ watch(
           </button>
         </div>
 
-        <div class="ed-cell-finance" @click.stop>
-          <BillingPeriodPicker
-            :text="costModel(node).cost.text"
-            :tooltip="costModel(node).tooltip"
-            variant="list"
-            :disabled="costModel(node).cost.oneTime"
-          />
-          <Icon icon="tabler:arrow-right" :width="14" :height="14" class="ed-row-arrow hidden lg:inline-block" aria-hidden="true" />
+        <div class="ed-cell-finance">
+          <span class="ed-cell-sublabel lg:hidden">费用</span>
+          <div class="ed-cell-finance-main">
+            <BillingPeriodPicker
+              :text="costModel(node).cost.text"
+              :tooltip="costModel(node).tooltip"
+              variant="list"
+              :disabled="costModel(node).cost.oneTime"
+            />
+            <Icon icon="tabler:arrow-right" :width="14" :height="14" class="ed-row-arrow hidden lg:inline-block" aria-hidden="true" />
+          </div>
         </div>
       </div>
     </TransitionGroup>
@@ -240,8 +475,144 @@ watch(
   border-top: 1px solid var(--ed-line);
 }
 
+.ed-list-mobile-sort {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--ed-line);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ed-list-mobile-sort::-webkit-scrollbar {
+  display: none;
+}
+
+.ed-mobile-sort-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  min-height: 32px;
+  padding: 0 11px;
+  border: 1px solid var(--ed-line);
+  border-radius: 999px;
+  background: var(--ed-surface-raised);
+  color: var(--ed-muted);
+  font: 500 12px/1 var(--font-sans);
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    color 140ms ease,
+    transform 120ms var(--ed-ease-reveal);
+}
+
+.ed-mobile-sort-pill i {
+  font-style: normal;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.ed-mobile-sort-pill.is-active {
+  border-color: color-mix(in srgb, var(--ed-accent) 44%, var(--ed-line-strong));
+  background: var(--ed-accent-tint);
+  color: var(--ed-accent-deep);
+  font-weight: 600;
+}
+
+.ed-list-wrap.is-dark .ed-mobile-sort-pill.is-active {
+  color: var(--ed-accent);
+}
+
+.ed-mobile-sort-pill:active {
+  transform: scale(0.95);
+}
+
+.ed-mobile-sort-pill:focus-visible {
+  outline: 2px solid var(--ed-accent);
+  outline-offset: 2px;
+}
+
 .ed-list-head {
   display: none;
+}
+
+.ed-list-head-col {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ed-list-head-col.is-sortable {
+  cursor: pointer;
+  user-select: none;
+  border-radius: 5px;
+  transition:
+    color 150ms ease,
+    transform 120ms var(--ed-ease-reveal);
+}
+
+.ed-list-head-col.is-sortable:active {
+  transform: scale(0.97);
+}
+
+.ed-list-head-col.is-sortable:focus-visible {
+  outline: 2px solid var(--ed-accent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ed-list-head-col.is-sortable:hover {
+    color: var(--ed-ink);
+  }
+  .ed-list-head-col.is-sortable:hover .ed-sort-indicator {
+    opacity: 0.8;
+  }
+}
+
+.ed-list-head-col.is-sorted {
+  color: var(--ed-accent);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--ed-accent) 45%, transparent);
+  text-underline-offset: 5px;
+}
+
+.ed-sort-indicator {
+  display: inline-block;
+  font-style: normal;
+  font-size: 10px;
+  opacity: 0.36;
+  transition:
+    opacity 150ms var(--lnl-ease-out),
+    color 150ms var(--lnl-ease-out),
+    transform 180ms var(--lnl-ease-out);
+}
+
+.ed-sort-indicator.is-active {
+  color: var(--ed-accent);
+  opacity: 1;
+}
+
+.ed-sort-indicator.is-desc {
+  transform: rotate(180deg);
+}
+
+.ed-row-hidden {
+  flex: none;
+  padding: 1px 5px;
+  border: 1px solid rgba(217, 119, 6, 0.36);
+  border-radius: 4px;
+  background: rgba(217, 119, 6, 0.1);
+  color: #b45309;
+  font: 500 9.5px/1.3 var(--font-sans);
+}
+
+:global(.dark) .ed-row-hidden {
+  color: #fbbf24;
 }
 
 .ed-list-row {
@@ -251,7 +622,23 @@ watch(
   padding: 16px 12px;
   border-bottom: 1px solid var(--ed-line);
   cursor: pointer;
-  transition: background-color 160ms ease;
+  transition:
+    background-color 160ms ease,
+    transform 140ms var(--ed-ease-reveal);
+}
+
+.ed-list-row:active:not(:has(button:active)) {
+  transform: scale(0.996);
+}
+
+@media (min-width: 640px) and (max-width: 1023px) {
+  .ed-list-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .ed-cell-status {
+    grid-column: 1 / -1;
+  }
 }
 
 @media (min-width: 1024px) {
@@ -275,10 +662,12 @@ watch(
 
 @media (hover: hover) and (pointer: fine) {
   .ed-list-row:hover {
-    background: var(--ed-surface-soft);
+    background: color-mix(in srgb, var(--ed-accent-tint) 42%, var(--ed-surface-soft));
+    box-shadow: inset 3px 0 0 var(--ed-accent);
   }
   .ed-list-row:hover .ed-row-arrow {
     opacity: 1;
+    color: var(--ed-accent);
     transform: translateX(3px);
   }
 }
@@ -300,6 +689,16 @@ watch(
   gap: 8px;
 }
 
+@media (min-width: 640px) and (max-width: 1023px) {
+  .ed-list-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .ed-cell-status {
+    grid-column: 1 / -1;
+  }
+}
+
 @media (min-width: 1024px) {
   .ed-cell-name {
     grid-column: auto;
@@ -311,6 +710,17 @@ watch(
   font-size: 15px;
   font-weight: 600;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ed-row-expiry {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--ed-line);
+  border-radius: 999px;
+  color: var(--ed-muted);
+  font: 500 10px/1.2 var(--font-sans);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -375,7 +785,9 @@ watch(
 }
 
 .ed-cell-bar b {
-  font: 600 12px/1.2 var(--font-mono);
+  font: 600 12px/1.2 var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
 }
 
 .ed-row-meter {
@@ -387,8 +799,11 @@ watch(
 
 .ed-row-meter > span {
   display: block;
+  width: 100%;
   height: 100%;
   border-radius: 999px;
+  transform-origin: left center;
+  transition: transform 320ms var(--ed-ease-reveal);
 }
 
 .ed-row-meter.is-ok > span {
@@ -408,8 +823,9 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font: 500 11.5px/1.25 var(--font-mono);
+  font: 500 11.5px/1.25 var(--font-num);
   font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
 }
 
 .ed-cell-rates small {
@@ -441,8 +857,9 @@ watch(
   border-radius: 999px;
   background: var(--ed-surface-raised);
   color: var(--ed-ink);
-  font: 500 11.5px/1.2 var(--font-mono);
+  font: 500 11.5px/1.2 var(--font-num);
   font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
   cursor: pointer;
   transition:
     border-color 150ms ease,
@@ -451,38 +868,95 @@ watch(
     transform 150ms var(--ed-ease-reveal);
 }
 
-.ed-row-ping-btn:hover {
-  border-color: var(--ed-accent);
-  background: var(--ed-accent-tint);
-  color: var(--ed-accent);
+@media (hover: hover) and (pointer: fine) {
+  .ed-row-ping-btn:hover {
+    border-color: var(--ed-accent);
+    background: var(--ed-accent-tint);
+    color: var(--ed-accent);
+  }
 }
 
 .ed-row-ping-btn:active {
   transform: scale(0.96);
 }
 
-.ed-list-enter-active,
-.ed-list-leave-active {
-  transition:
-    opacity 220ms ease,
-    transform 260ms var(--ed-ease-reveal);
+.ed-row-ping-btn:focus-visible {
+  outline: 2px solid var(--ed-accent);
+  outline-offset: 2px;
 }
 
-.ed-list-enter-from,
-.ed-list-leave-to {
+.ed-list-row.is-initial-rise {
+  animation: ed-row-rise-up 440ms var(--ed-row-delay, 0ms) cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes ed-row-rise-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 16px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.ed-list-enter-active {
+  transition:
+    opacity 220ms var(--lnl-ease-out),
+    transform 260ms var(--ed-ease-reveal);
+  transition-delay: var(--ed-row-delay, 0ms);
+}
+
+.ed-list-leave-active {
+  transition:
+    opacity 170ms var(--lnl-ease-in),
+    transform 180ms var(--lnl-ease-in);
+}
+
+.ed-list-move {
+  transition: transform 240ms var(--lnl-ease-out);
+}
+
+.ed-list-enter-from {
   opacity: 0;
   transform: translate3d(0, 6px, 0);
+}
+
+.ed-list-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -6px, 0);
 }
 
 .ed-row-ping-btn small {
   color: var(--ed-subtle);
 }
 
+.ed-cell-ping,
 .ed-cell-finance {
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.ed-cell-finance-main {
+  display: flex;
+  width: 100%;
   align-items: center;
-  justify-content: flex-end;
   gap: 8px;
+}
+
+@media (min-width: 1024px) {
+  .ed-cell-ping,
+  .ed-cell-finance {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .ed-cell-finance,
+  .ed-cell-finance-main {
+    justify-content: flex-end;
+  }
 }
 
 .ed-row-arrow {
@@ -493,15 +967,39 @@ watch(
     transform 180ms var(--ed-ease-snappy);
 }
 
+.ed-list-wrap.is-motion-reduced .ed-list-row.is-initial-rise {
+  animation: none;
+}
+
+.ed-list-wrap.is-motion-reduced .ed-list-enter-active {
+  transition: none;
+  transition-delay: 0ms;
+}
+
 .ed-list-wrap.is-motion-reduced .ed-list-row,
-.ed-list-wrap.is-motion-reduced .ed-row-arrow {
+.ed-list-wrap.is-motion-reduced .ed-row-arrow,
+.ed-list-wrap.is-motion-reduced .ed-row-meter > span,
+.ed-list-wrap.is-motion-reduced .ed-row-ping-btn,
+.ed-list-wrap.is-motion-reduced .ed-mobile-sort-pill {
   transition: none;
   transform: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .ed-list-row.is-initial-rise {
+    animation: none;
+  }
+
+  .ed-list-enter-active {
+    transition: none;
+    transition-delay: 0ms;
+  }
+
   .ed-list-row,
-  .ed-row-arrow {
+  .ed-row-arrow,
+  .ed-row-meter > span,
+  .ed-row-ping-btn,
+  .ed-mobile-sort-pill {
     transition: none;
     transform: none;
   }

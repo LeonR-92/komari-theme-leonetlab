@@ -4,15 +4,23 @@ let scheduledFrame = 0
 
 function flushActivations(): void {
   scheduledFrame = 0
-  for (let index = 0; index < ACTIVATIONS_PER_FRAME; index++) {
-    const activate = pendingActivations.shift()
-    if (!activate)
-      break
-    activate()
+  try {
+    for (let index = 0; index < ACTIVATIONS_PER_FRAME; index++) {
+      const activate = pendingActivations.shift()
+      if (!activate)
+        break
+      try {
+        activate()
+      }
+      catch (error) {
+        console.error('[chartActivationQueue] Chart activation failed:', error)
+      }
+    }
   }
-
-  if (pendingActivations.length > 0)
-    scheduledFrame = window.requestAnimationFrame(flushActivations)
+  finally {
+    if (pendingActivations.length > 0)
+      scheduledFrame = window.requestAnimationFrame(flushActivations)
+  }
 }
 
 /** Schedule expensive ECharts mounts in small frame-aligned batches. */

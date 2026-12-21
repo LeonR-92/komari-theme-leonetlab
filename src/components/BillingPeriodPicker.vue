@@ -25,6 +25,9 @@ const props = withDefaults(defineProps<{
 
 const appStore = useAppStore()
 const periods = Object.entries(BILLING_PERIOD_LABELS) as Array<[BillingDisplayPeriod, string]>
+const selectedPeriodIndex = computed(() =>
+  Math.max(0, periods.findIndex(([value]) => value === appStore.billingDisplayPeriod)),
+)
 const displayLabel = computed(() => props.disabled ? '一次性' : BILLING_PERIOD_LABELS[appStore.billingDisplayPeriod])
 
 function updatePeriod(value: unknown) {
@@ -54,6 +57,8 @@ function updatePeriod(value: unknown) {
         :aria-label="`${displayLabel}${text}，切换费用展示周期`"
         @click.stop
         @pointerdown.stop
+        @keydown.enter.stop
+        @keydown.space.stop
       >
         <Icon icon="tabler:calendar-dollar" :width="15" :height="15" />
         <span>{{ displayLabel }}</span>
@@ -73,9 +78,12 @@ function updatePeriod(value: unknown) {
           费用周期
         </div>
         <DropdownMenuRadioGroup
+          class="lnl-billing-menu-group"
+          :style="{ '--period-index': selectedPeriodIndex }"
           :model-value="appStore.billingDisplayPeriod"
           @update:model-value="updatePeriod"
         >
+          <span class="lnl-billing-menu-slider" aria-hidden="true" />
           <DropdownMenuRadioItem
             v-for="([value, label]) in periods"
             :key="value"
@@ -202,11 +210,17 @@ function updatePeriod(value: unknown) {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.lnl-billing-trigger:hover .lnl-billing-chevron,
 .lnl-billing-trigger:focus-visible .lnl-billing-chevron,
 .lnl-billing-trigger[data-state='open'] .lnl-billing-chevron {
   background: color-mix(in srgb, var(--lnl-green) 15%, transparent);
   color: var(--lnl-green);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lnl-billing-trigger:hover .lnl-billing-chevron {
+    background: color-mix(in srgb, var(--lnl-green) 15%, transparent);
+    color: var(--lnl-green);
+  }
 }
 
 .lnl-billing-trigger[data-state='open'] .lnl-billing-chevron {
@@ -220,16 +234,25 @@ function updatePeriod(value: unknown) {
 }
 
 .lnl-billing-menu {
-  z-index: 180;
+  z-index: var(--lnl-z-dropdown, 105);
   min-width: 132px;
   padding: 6px;
   border: 1px solid color-mix(in srgb, var(--lnl-green) 36%, var(--border));
   border-radius: var(--lnl-radius-control);
   background: var(--popover);
-  box-shadow: var(--lnl-shadow-card-hover);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, white 10%, transparent),
+    var(--lnl-shadow-card-hover);
   color: var(--popover-foreground);
   transform-origin: var(--reka-dropdown-menu-content-transform-origin);
+}
+
+.lnl-billing-menu[data-state='open'] {
   animation: lnl-billing-menu-in 160ms var(--lnl-ease-out);
+}
+
+.lnl-billing-menu[data-state='closed'] {
+  animation: lnl-billing-menu-out 120ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 .lnl-billing-menu-title {
@@ -239,11 +262,33 @@ function updatePeriod(value: unknown) {
   letter-spacing: 0.1em;
 }
 
+.lnl-billing-menu-group {
+  position: relative;
+  isolation: isolate;
+}
+
+.lnl-billing-menu-slider {
+  position: absolute;
+  z-index: 0;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 36px;
+  border: 1px solid color-mix(in srgb, var(--lnl-green) 28%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--lnl-green) 11%, transparent);
+  transform: translate3d(0, calc(var(--period-index, 0) * 36px), 0);
+  transition: transform 240ms var(--lnl-ease-spring, cubic-bezier(0.34, 1.32, 0.64, 1));
+  pointer-events: none;
+}
+
 .lnl-billing-menu-item {
   position: relative;
+  z-index: 1;
   display: grid;
   grid-template-columns: 17px minmax(0, 1fr);
   align-items: center;
+  height: 36px;
   min-height: 36px;
   padding: 0 8px;
   border-radius: 7px;
@@ -251,6 +296,9 @@ function updatePeriod(value: unknown) {
   font-size: 12px;
   white-space: nowrap;
   cursor: pointer;
+  transition:
+    background-color 140ms var(--lnl-ease-out),
+    color 140ms var(--lnl-ease-out);
 }
 
 .lnl-billing-menu-item[data-highlighted] {
@@ -261,20 +309,38 @@ function updatePeriod(value: unknown) {
   display: grid;
   place-items: center;
   color: var(--lnl-green);
+  transition:
+    opacity 140ms var(--lnl-ease-out),
+    transform 160ms var(--lnl-ease-spring, cubic-bezier(0.34, 1.32, 0.64, 1));
 }
 
 @keyframes lnl-billing-menu-in {
   from {
     opacity: 0;
-    transform: translateY(-4px) scale(0.98);
+    transform: translate3d(0, -4px, 0) scale(0.97);
+  }
+}
+
+@keyframes lnl-billing-menu-out {
+  to {
+    opacity: 0;
+    transform: translate3d(0, -3px, 0) scale(0.97);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .lnl-billing-menu,
-  .lnl-billing-chevron {
+  .lnl-billing-chevron,
+  .lnl-billing-menu-slider {
     animation: none;
     transition: none;
   }
+}
+
+html.is-motion-reduced .lnl-billing-menu,
+html.is-motion-reduced .lnl-billing-chevron,
+html.is-motion-reduced .lnl-billing-menu-slider {
+  animation: none;
+  transition: none;
 }
 </style>

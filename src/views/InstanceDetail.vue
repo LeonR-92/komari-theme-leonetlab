@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { CurrencyCode } from '@/utils/financeHelper'
 import { Icon } from '@iconify/vue'
-import { computed, defineAsyncComponent, onBeforeMount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeMount, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import DetailChartSkeleton from '@/components/DetailChartSkeleton.vue'
 import { Badge } from '@/components/ui/badge'
@@ -11,20 +11,26 @@ import { DataTooltip } from '@/components/ui/data-tooltip'
 import { Empty } from '@/components/ui/empty'
 import { useBackgroundSurface } from '@/composables/useBackgroundSurface'
 import { useFinanceRates } from '@/composables/useFinanceRates'
+import { useMotionPreference } from '@/composables/useMotionPreference'
 import { useAppStore } from '@/stores/app'
 import { useNodesStore } from '@/stores/nodes'
 import * as financeHelper from '@/utils/financeHelper'
 import {
+  computeTrafficBurnForecast,
+  computeTrafficCycleProgress,
   formatBytesPerSecondWithConfig,
   formatBytesWithConfig,
   formatDateTime,
+  formatTrafficCycleCountdown,
   formatTrafficCycleLabel,
   formatTrafficCycleShortBadge,
+  formatTrafficLimitPolicy,
   formatUptimeWithFormat,
 } from '@/utils/helper'
 import { getOSImage, getOSName } from '@/utils/osImageHelper'
 import { getRegionDisplayName, getRegionFlagUrl } from '@/utils/regionHelper'
-import { getBillingCycleText, getExpireText, getExpireTextClass } from '@/utils/tagHelper'
+import { getBillingCycleText, getExpireText, getExpireTextClass, hasIPv4, hasIPv6, parseTags } from '@/utils/tagHelper'
+import { useVisibleMinuteClock } from '@/utils/visibleMinuteClock'
 
 const EditorialInstanceDetail = defineAsyncComponent(() => import('@/shells/editorial/EditorialInstanceDetail.vue'))
 const LoadChart = defineAsyncComponent({
@@ -42,7 +48,9 @@ const route = useRoute()
 const router = useRouter()
 
 const appStore = useAppStore()
+const minuteClock = useVisibleMinuteClock()
 const { pickSurfaceClass } = useBackgroundSurface()
+const { motionReduced } = useMotionPreference()
 const nodesStore = useNodesStore()
 const { rates: exchangeRates, ensureFinanceRates } = useFinanceRates()
 const financeBaseCurrency = ref<CurrencyCode>(financeHelper.getStoredFinanceCurrency(appStore.nodeCardCurrency))
@@ -57,20 +65,55 @@ onBeforeMount(() => {
     window.scrollTo({ top: 0, behavior: 'instant' })
 })
 
+const nodeUuid = computed(() => {
+  const id = route.params.id
+  return Array.isArray(id) ? (id[0] ?? '') : (id ?? '')
+})
+const data = computed(() => nodesStore.nodesByUuid.get(nodeUuid.value))
+const nodeIndex = computed(() => nodesStore.nodes.findIndex(item => item.uuid === nodeUuid.value))
+const prevNode = computed(() => nodeIndex.value > 0 ? nodesStore.nodes[nodeIndex.value - 1] : null)
+const nextNode = computed(() => nodeIndex.value >= 0 && nodeIndex.value < nodesStore.nodes.length - 1 ? nodesStore.nodes[nodeIndex.value + 1] : null)
+
+function goToAdjacentNode(targetUuid?: string | null) {
+  if (!targetUuid)
+    return
+  void router.push({ name: 'instance-detail', params: { id: targetUuid } })
+}
+
+function handleDetailKeydown(event: KeyboardEvent) {
+  if (appStore.isEditorial || event.ctrlKey || event.metaKey || event.altKey)
+    return
+  const target = event.target instanceof HTMLElement ? event.target : null
+  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable))
+    return
+  if (event.key === '[' && prevNode.value) {
+    event.preventDefault()
+    goToAdjacentNode(prevNode.value.uuid)
+  }
+  else if (event.key === ']' && nextNode.value) {
+    event.preventDefault()
+    goToAdjacentNode(nextNode.value.uuid)
+  }
+}
+
 onMounted(() => {
   financeBaseCurrency.value = financeHelper.getStoredFinanceCurrency(appStore.nodeCardCurrency)
   void ensureFinanceRates()
+  window.addEventListener('keydown', handleDetailKeydown)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleDetailKeydown)
 })
 
 const formatBytes = (bytes: number) => formatBytesWithConfig(bytes, appStore.byteDecimals)
 const formatBytesPerSecond = (bytes: number) => formatBytesPerSecondWithConfig(bytes, appStore.byteDecimals)
 const formatUptime = (seconds: number) => formatUptimeWithFormat(seconds, 'minute')
 
-const nodeUuid = computed(() => {
-  const id = route.params.id
-  return Array.isArray(id) ? (id[0] ?? '') : (id ?? '')
+watch(nodeUuid, () => {
+  if (window.scrollY !== 0)
+    window.scrollTo({ top: 0, behavior: 'instant' })
 })
-const data = computed(() => nodesStore.nodesByUuid.get(nodeUuid.value))
 
 interface InfoItem {
   label: string
@@ -88,6 +131,14 @@ interface MetricCard {
 
 const EXPIRES_IN_SUFFIX_REGEX = /^(\d+)\s*(天|days?)$/i
 const CURRENCY_SUFFIX_REGEX = /^(\S.*\S)\s+([A-Z]{3})$/
+
+const resolvedSourceCurrency = computed(() => data.value ? financeHelper.resolveCurrency(data.value.currency) : null)
+const rawCurrencyLabel = computed(() => String(data.value?.currency || '').trim().toUpperCase() || 'CNY')
+
+function formatRawCurrencyValue(amount: number): string {
+  const safe = Number.isFinite(amount) ? amount : 0
+  return `${safe.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${rawCurrencyLabel.value}`
+}
 
 function formatFinanceMetricValue(amountCNY: number, currency: CurrencyCode): string {
   const targetRate = exchangeRates.value[currency] || 1
@@ -127,26 +178,51 @@ const nodePriceText = computed(() => {
   if (!data.value)
     return '-'
 
-  const priceCNY = financeHelper.calculateValueCNY(data.value, exchangeRates.value)
-  if (priceCNY <= 0)
-    return formatFinanceMetricValue(0, financeBaseCurrency.value)
+  const rawPrice = Number(data.value.price)
+  if (!Number.isFinite(rawPrice) || rawPrice === 0)
+    return appStore.lang === 'zh-CN' ? '未设置' : 'Unset'
+  if (rawPrice < 0)
+    return appStore.lang === 'zh-CN' ? '免费' : 'Free'
 
-  return `${formatFinanceMetricValue(priceCNY, financeBaseCurrency.value)} / ${getBillingCycleText(data.value.billing_cycle, appStore.lang)}`
+  const formattedPrice = resolvedSourceCurrency.value === null
+    ? formatRawCurrencyValue(rawPrice)
+    : formatFinanceMetricValue(financeHelper.calculateValueCNY(data.value, exchangeRates.value), financeBaseCurrency.value)
+  const billingCycle = Number(data.value.billing_cycle)
+  if (billingCycle < 0)
+    return `${formattedPrice} / ${appStore.lang === 'zh-CN' ? '一次性' : 'One-time'}`
+  if (!Number.isFinite(billingCycle) || billingCycle === 0)
+    return formattedPrice
+
+  return `${formattedPrice} / ${getBillingCycleText(data.value.billing_cycle, appStore.lang)}`
 })
 
 const monthlyAverageCostText = computed(() => {
   if (!data.value)
     return '-'
 
-  if (Number(data.value.billing_cycle) <= 0)
+  const rawPrice = Number(data.value.price)
+  if (rawPrice < 0)
+    return appStore.lang === 'zh-CN' ? '免费' : 'Free'
+  if (!Number.isFinite(rawPrice) || rawPrice === 0)
+    return '-'
+
+  const billingCycle = Number(data.value.billing_cycle)
+  if (billingCycle < 0)
+    return appStore.lang === 'zh-CN' ? '一次性付费' : 'One-time'
+  if (!Number.isFinite(billingCycle) || billingCycle <= 0)
     return appStore.lang === 'zh-CN' ? '不适用' : 'N/A'
+
+  if (resolvedSourceCurrency.value === null)
+    return `${formatRawCurrencyValue(rawPrice / billingCycle * 30)} / 月`
 
   const monthlyAverageCost = financeHelper.calculateMonthlyAverageCostCNY(data.value, exchangeRates.value)
   return `${formatFinanceMetricValue(monthlyAverageCost, financeBaseCurrency.value)} / 月`
 })
 
+const hasValidExpiryDate = computed(() => Boolean(data.value?.expired_at && formatDateTime(data.value.expired_at, 'YYYY-MM-DD') !== '-'))
+
 const remainingTimeText = computed(() => {
-  if (!data.value?.expired_at)
+  if (!hasValidExpiryDate.value || !data.value?.expired_at)
     return '-'
 
   return getExpireText(data.value.expired_at, appStore.lang)
@@ -156,15 +232,25 @@ const dailyAverageCostText = computed(() => {
   if (!data.value)
     return '-'
 
-  if (Number(data.value.billing_cycle) <= 0)
+  const rawPrice = Number(data.value.price)
+  if (rawPrice < 0)
+    return appStore.lang === 'zh-CN' ? '免费' : 'Free'
+  if (!Number.isFinite(rawPrice) || rawPrice === 0)
+    return '-'
+
+  const billingCycle = Number(data.value.billing_cycle)
+  if (!Number.isFinite(billingCycle) || billingCycle <= 0)
     return appStore.lang === 'zh-CN' ? '不适用' : 'N/A'
+
+  if (resolvedSourceCurrency.value === null)
+    return `${formatRawCurrencyValue(rawPrice / billingCycle)} / 日`
 
   const dailyAverageCostCNY = financeHelper.calculateDailyCostCNY(data.value, exchangeRates.value)
   return `${formatFinanceMetricValue(dailyAverageCostCNY, financeBaseCurrency.value)} / 日`
 })
 
 const remainingTimeValueClass = computed(() => {
-  if (!data.value?.expired_at)
+  if (!hasValidExpiryDate.value || !data.value?.expired_at)
     return ''
 
   return getExpireTextClass(data.value.expired_at)
@@ -209,7 +295,23 @@ const metricCards = computed<MetricCard[]>(() => {
 })
 
 const liveGpuDetails = computed(() => data.value?.gpu_detailed_info ?? [])
-const liveGpuCount = computed(() => data.value?.gpu_count ?? liveGpuDetails.value.length)
+const liveGpuCount = computed(() => (data.value?.gpu_count && data.value.gpu_count > 0) ? data.value.gpu_count : liveGpuDetails.value.length)
+const nodeTags = computed(() => data.value ? parseTags(data.value.tags).map(tag => tag.text) : [])
+const nodeHasIpv4 = computed(() => data.value ? hasIPv4(data.value.ipv4) : false)
+const nodeHasIpv6 = computed(() => data.value ? hasIPv6(data.value.ipv6) : false)
+
+function filterByGroup(groupName: string) {
+  const firstGroup = groupName.split(';').map(item => item.trim()).find(Boolean)
+  if (!firstGroup)
+    return
+  appStore.nodeSelectedGroup = firstGroup
+  void router.push('/')
+}
+
+function filterByTag(tag: string) {
+  appStore.nodeTagFilter = tag
+  void router.push('/')
+}
 
 const hardwareInfo = computed<InfoItem[]>(() => [
   { label: 'CPU', value: data.value ? `${data.value.cpu_name} (x${data.value.cpu_cores})` : '-', icon: 'icon-park-outline:cpu' },
@@ -273,7 +375,7 @@ const trafficUsageText = computed(() => {
 })
 
 const trafficProgressStyle = computed(() => ({
-  width: `${trafficUsedPercentage.value}%`,
+  transform: `scaleX(${Math.min(1, Math.max(0, trafficUsedPercentage.value / 100))})`,
 }))
 
 const trafficCycleLabel = computed(() =>
@@ -283,18 +385,38 @@ const trafficCycleLabel = computed(() =>
     data.value?.traffic_cycle_start,
     data.value?.traffic_cycle_end,
     data.value?.traffic_calibrated,
+    data.value?.traffic_timezone || appStore.publicSettings?.traffic_default_timezone,
+    data.value?.traffic_fixed_days,
   ),
 )
 
 const trafficCycleBadge = computed(() =>
   formatTrafficCycleShortBadge(data.value?.traffic_cycle_mode),
 )
+
+const trafficLimitPolicy = computed(() =>
+  formatTrafficLimitPolicy(data.value?.traffic_limit_type),
+)
+
+const trafficCycleCountdown = computed(() =>
+  formatTrafficCycleCountdown(data.value?.traffic_cycle_end, minuteClock.value),
+)
+
+const trafficCycleProgress = computed(() =>
+  computeTrafficCycleProgress(data.value?.traffic_cycle_start, data.value?.traffic_cycle_end, minuteClock.value),
+)
+
+const trafficForecast = computed(() =>
+  computeTrafficBurnForecast(trafficUsedPercentage.value, trafficCycleProgress.value),
+)
+
+const publicRemarkText = computed(() => data.value?.public_remark?.trim() ?? '')
 </script>
 
 <template>
   <div class="detail-shell-root">
     <EditorialInstanceDetail v-if="appStore.isEditorial" />
-    <div v-else class="instance-detail lnl-detail min-h-[calc(100svh-73px)] space-y-5" :class="{ 'is-motion-reduced': appStore.disablePageAnimation }">
+    <div v-else class="instance-detail lnl-detail min-h-[calc(100svh-73px)] space-y-5" :class="{ 'is-motion-reduced': motionReduced }">
       <div v-if="!nodesStore.initialized" class="lnl-detail-node-loading px-4" role="status" aria-label="节点详情正在加载">
         <span aria-hidden="true" />
         <span aria-hidden="true" />
@@ -318,33 +440,80 @@ const trafficCycleBadge = computed(() =>
 
       <template v-else>
         <div class="lnl-detail-hero px-4 flex gap-3 items-center" data-vt="detail-header">
-          <Button variant="ghost" size="icon-sm" class="group/back bg-background/50 hover:bg-background" @click="router.push('/')">
+          <Button variant="ghost" size="icon-sm" class="lnl-detail-back-btn group/back bg-background/50 hover:bg-background" aria-label="返回观测总览" @click="router.push('/')">
             <Icon icon="tabler:arrow-left" :width="16" :height="16" class="lnl-detail-back-icon" />
           </Button>
-          <div class="lnl-detail-title flex min-w-0 gap-2 items-center">
+          <h1 class="lnl-detail-title flex min-w-0 gap-2 items-center">
             <img
+              v-if="data.region?.trim()"
               :src="getRegionFlagUrl(data.region)" :alt="getRegionDisplayName(data.region)"
-              class="size-6"
+              class="size-6 shrink-0"
             >
             <span class="truncate">{{ data.name }}</span>
-          </div>
+          </h1>
           <Badge :variant="data.online ? 'default' : 'destructive'" class="lnl-detail-status shrink-0 !rounded-sm gap-1.5">
             <span
-              class="size-1.5 rounded-full bg-current"
-              :class="data.online && !appStore.disablePageAnimation ? 'animate-pulse' : ''"
+              class="size-1.5 rounded-full bg-current motion-reduce:animate-none"
+              :class="data.online && !motionReduced ? 'animate-pulse' : ''"
               aria-hidden="true"
             />
             {{ data.online ? '在线' : '离线' }}
           </Badge>
+          <Badge v-if="appStore.isLoggedIn && data.hidden" variant="outline" class="shrink-0 border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400">
+            已隐藏
+          </Badge>
+          <Badge v-if="data.auto_renewal" variant="outline" class="shrink-0 border-emerald-500/35 bg-emerald-500/8 text-emerald-700 dark:text-emerald-300">
+            自动续费
+          </Badge>
+          <div v-if="prevNode || nextNode" class="ml-auto flex shrink-0 items-center gap-1">
+            <Button
+              variant="ghost" size="icon-sm" class="bg-background/50 hover:bg-background"
+              :disabled="!prevNode" :aria-label="prevNode ? `上一节点：${prevNode.name}` : '无上一节点'"
+              :title="prevNode ? `${prevNode.name} ([)` : '无上一节点'"
+              @click="goToAdjacentNode(prevNode?.uuid)"
+            >
+              <Icon icon="tabler:chevron-left" :width="16" :height="16" />
+            </Button>
+            <Button
+              variant="ghost" size="icon-sm" class="bg-background/50 hover:bg-background"
+              :disabled="!nextNode" :aria-label="nextNode ? `下一节点：${nextNode.name}` : '无下一节点'"
+              :title="nextNode ? `${nextNode.name} (])` : '无下一节点'"
+              @click="goToAdjacentNode(nextNode?.uuid)"
+            >
+              <Icon icon="tabler:chevron-right" :width="16" :height="16" />
+            </Button>
+          </div>
+        </div>
+
+        <div class="lnl-detail-vitals px-4 flex flex-wrap items-center gap-1.5 text-[11px]">
+          <span class="lnl-vital-chip">Load {{ (data.load ?? 0).toFixed(2) }} / {{ (data.load5 ?? 0).toFixed(2) }} / {{ (data.load15 ?? 0).toFixed(2) }}</span>
+          <span v-if="data.temp > 0" class="lnl-vital-chip">温度 {{ data.temp.toFixed(1) }} °C</span>
+          <span class="lnl-vital-chip">TCP {{ data.connections ?? 0 }} · UDP {{ data.connections_udp ?? 0 }}</span>
+          <span class="lnl-vital-chip">进程 {{ data.process ?? 0 }}</span>
+          <span v-if="nodeHasIpv4" class="lnl-vital-chip is-accent">IPv4</span>
+          <span v-if="nodeHasIpv6" class="lnl-vital-chip is-accent">IPv6</span>
+          <button v-if="data.group?.trim()" type="button" class="lnl-vital-chip is-clickable" @click="filterByGroup(data.group)">
+            分组：{{ data.group.split(';')[0] }}
+          </button>
+          <button v-for="(tag, idx) in nodeTags" :key="`${tag}-${idx}`" type="button" class="lnl-vital-chip is-clickable" @click="filterByTag(tag)">
+            #{{ tag }}
+          </button>
+          <span v-if="appStore.isLoggedIn && data.version" class="lnl-vital-chip">Agent {{ data.version }}</span>
+        </div>
+
+        <div v-if="publicRemarkText" class="px-4">
+          <div class="flex items-start gap-2 rounded-md border border-border/60 bg-background/55 px-3 py-2 text-xs text-muted-foreground">
+            <Icon icon="tabler:info-circle" :width="15" :height="15" class="mt-0.5 shrink-0 text-primary" />
+            <span class="leading-relaxed">{{ publicRemarkText }}</span>
+          </div>
         </div>
 
         <div class="lnl-detail-metrics px-4 grid grid-cols-2 gap-4 lg:grid-cols-4">
           <CardX
-            v-for="(item, index) in metricCards" :key="item.label" hoverable size="small"
+            v-for="item in metricCards" :key="item.label" hoverable size="small"
             class="lnl-detail-metric lnl-panel-motion group h-full border-none rounded-md"
             :class="pickSurfaceClass('bg-background/60 hover:bg-background', 'bg-background/50 hover:bg-background backdrop-blur-xs')"
             content-class="h-full !p-3"
-            :style="{ '--lnl-stagger-delay': `${index * 45}ms` }"
           >
             <div class="flex h-full min-h-10 md:min-h-18 flex-col justify-between gap-3">
               <div class="flex items-center justify-between gap-2">
@@ -375,10 +544,10 @@ const trafficCycleBadge = computed(() =>
             class="lnl-detail-panel lnl-panel-motion group h-full border-none rounded-md"
             :class="pickSurfaceClass('bg-background/60 hover:bg-background', 'bg-background/50 hover:bg-background backdrop-blur-xs')"
           >
-            <div class="gap-3 grid grid-cols-3">
+            <div class="gap-3 grid grid-cols-1 sm:grid-cols-3">
               <div
                 v-for="(item, index) in hardwareInfo" :key="item.label"
-                class="lnl-detail-field min-w-0 flex flex-col gap-1 rounded-sm bg-slate-500/5 p-2" :class="!index && 'col-span-3'"
+                class="lnl-detail-field min-w-0 flex flex-col gap-1 rounded-sm bg-slate-500/5 p-2" :class="!index && 'sm:col-span-3'"
               >
                 <div class="flex gap-1 items-center text-muted-foreground">
                   <Icon v-if="item.icon" :icon="item.icon" :width="14" :height="14" />
@@ -443,7 +612,7 @@ const trafficCycleBadge = computed(() =>
             class="lnl-detail-panel lnl-panel-motion group h-full border-none rounded-md"
             :class="pickSurfaceClass('bg-background/60 hover:bg-background', 'bg-background/50 hover:bg-background backdrop-blur-xs')"
           >
-            <div class="gap-3 grid grid-cols-3">
+            <div class="gap-3 grid grid-cols-1 sm:grid-cols-3">
               <div
                 v-for="item in storageInfo" :key="item.label"
                 class="lnl-detail-field min-w-0 flex flex-col gap-1 rounded-sm bg-slate-500/5 p-2"
@@ -462,15 +631,15 @@ const trafficCycleBadge = computed(() =>
             class="lnl-detail-panel lnl-panel-motion group h-full border-none rounded-md"
             :class="pickSurfaceClass('bg-background/60 hover:bg-background', 'bg-background/50 hover:bg-background backdrop-blur-xs')"
           >
-            <div class="gap-3 grid grid-cols-2">
+            <div class="gap-3 grid grid-cols-1 sm:grid-cols-2">
               <div class="lnl-detail-field relative min-w-0 overflow-hidden rounded-sm bg-slate-500/5 p-2">
                 <div
                   v-if="hasTrafficLimit"
-                  class="absolute inset-y-0 left-0 rounded-sm bg-primary/10 pointer-events-none transition-[width] duration-300 ease-out"
+                  class="absolute inset-0 origin-left rounded-sm bg-primary/10 pointer-events-none transition-transform duration-300 ease-out motion-reduce:transition-none"
                   :style="trafficProgressStyle"
                 />
                 <div class="relative flex flex-col gap-1.5">
-                  <div class="flex gap-1 items-center text-muted-foreground">
+                  <div class="flex flex-wrap gap-1 items-center text-muted-foreground">
                     <Icon icon="icon-park-outline:transfer-data" :width="14" :height="14" />
                     <span class="text-xs sm:text-sm">总流量</span>
                     <span
@@ -480,7 +649,13 @@ const trafficCycleBadge = computed(() =>
                     >
                       {{ trafficCycleBadge }}
                     </span>
-                    <div class="flex-1" />
+                    <span
+                      v-if="data?.traffic_calibrated"
+                      class="px-1.5 py-0.5 rounded-sm bg-primary/10 border border-primary/25 text-[10px] font-medium text-primary"
+                    >
+                      已校准
+                    </span>
+                    <div class="hidden sm:block flex-1" />
                     <span
                       class="hidden sm:block text-[11px] font-medium text-foreground/70"
                       :title="trafficCycleLabel || undefined"
@@ -490,9 +665,21 @@ const trafficCycleBadge = computed(() =>
                   <span class="text-xs sm:text-sm break-all">
                     {{ trafficUsageText }}
                   </span>
+                  <span class="sm:hidden text-[10px] text-muted-foreground tabular-nums">
+                    ↑ {{ formatBytes(data?.net_total_up ?? 0) }} · ↓ {{ formatBytes(data?.net_total_down ?? 0) }}
+                  </span>
+                  <span class="text-[10px] text-muted-foreground truncate">
+                    策略：{{ trafficLimitPolicy }}<template v-if="trafficCycleCountdown"> · {{ trafficCycleCountdown }}</template>
+                  </span>
                   <span v-if="trafficCycleLabel" class="text-[10px] text-muted-foreground truncate">
                     {{ trafficCycleLabel }}
                   </span>
+                  <span v-if="trafficForecast" class="text-[10px] truncate" :class="trafficForecast.level === 'danger' ? 'text-red-500' : trafficForecast.level === 'warn' ? 'text-amber-500' : 'text-muted-foreground'">
+                    {{ trafficForecast.label }}
+                  </span>
+                  <div v-if="trafficCycleProgress !== null" class="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-slate-500/15" :title="`周期已推进 ${trafficCycleProgress}%`">
+                    <div class="h-full w-full origin-left rounded-full bg-primary/55 transition-transform duration-300 ease-out motion-reduce:transition-none" :style="{ transform: `scaleX(${Math.min(1, Math.max(0, trafficCycleProgress / 100))})` }" />
+                  </div>
                 </div>
               </div>
               <div class="lnl-detail-field min-w-0 flex flex-col gap-1 rounded-sm bg-slate-500/5 p-2">
@@ -552,14 +739,16 @@ const trafficCycleBadge = computed(() =>
   }
 }
 
-.lnl-detail-metric {
-  transition-delay: var(--lnl-stagger-delay, 0ms);
+@media (pointer: coarse) {
+  .lnl-detail-back-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 
 .lnl-detail.is-motion-reduced .lnl-detail-back-icon,
 .lnl-detail.is-motion-reduced .lnl-detail-metric {
   transition: none;
-  transition-delay: 0ms;
   transform: none;
 }
 
@@ -567,12 +756,12 @@ const trafficCycleBadge = computed(() =>
   .lnl-detail-back-icon,
   .lnl-detail-metric {
     transition: none;
-    transition-delay: 0ms;
     transform: none;
   }
 }
 
 .lnl-detail-gpu-badge {
+  position: relative;
   min-height: 20px;
   flex: none;
   padding: 0 7px;
@@ -589,9 +778,17 @@ const trafficCycleBadge = computed(() =>
     transform 120ms var(--lnl-ease-out);
 }
 
-.lnl-detail-gpu-badge:hover {
-  border-color: color-mix(in srgb, var(--lnl-green) 42%, var(--lnl-line));
-  background: color-mix(in srgb, var(--lnl-green) 13%, transparent);
+.lnl-detail-gpu-badge::after {
+  content: '';
+  position: absolute;
+  inset: -6px -4px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lnl-detail-gpu-badge:hover {
+    border-color: color-mix(in srgb, var(--lnl-green) 42%, var(--lnl-line));
+    background: color-mix(in srgb, var(--lnl-green) 13%, transparent);
+  }
 }
 
 .lnl-detail-gpu-badge:active {
@@ -637,6 +834,34 @@ const trafficCycleBadge = computed(() =>
   font-variant-numeric: tabular-nums;
 }
 
+.lnl-vital-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border: 1px solid color-mix(in srgb, var(--lnl-line) 82%, transparent);
+  border-radius: 999px;
+  background: var(--lnl-surface-inner);
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.lnl-vital-chip.is-accent {
+  border-color: color-mix(in srgb, var(--lnl-green) 36%, var(--lnl-line));
+  color: var(--lnl-green);
+}
+
+.lnl-vital-chip.is-clickable {
+  cursor: pointer;
+  transition:
+    color 140ms var(--lnl-ease-out),
+    border-color 140ms var(--lnl-ease-out);
+}
+
+.lnl-vital-chip.is-clickable:hover {
+  border-color: color-mix(in srgb, var(--lnl-green) 48%, var(--lnl-line));
+  color: var(--foreground);
+}
+
 .lnl-detail-node-loading {
   display: grid;
   min-height: calc(100svh - 73px);
@@ -647,7 +872,27 @@ const trafficCycleBadge = computed(() =>
 .lnl-detail-node-loading span {
   border: 1px solid color-mix(in srgb, var(--lnl-line) 82%, transparent);
   border-radius: var(--lnl-radius-card);
-  background: color-mix(in srgb, var(--background) 94%, var(--lnl-surface));
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--background) 94%, var(--lnl-surface)) 0%,
+    color-mix(in srgb, var(--lnl-green) 7%, var(--lnl-surface)) 50%,
+    color-mix(in srgb, var(--background) 94%, var(--lnl-surface)) 100%
+  );
+  background-size: 200% 100%;
+  animation: lnl-detail-shimmer 1.8s ease-in-out infinite;
+}
+
+@keyframes lnl-detail-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.lnl-detail.is-motion-reduced .lnl-detail-node-loading span {
+  animation: none;
 }
 
 @media (max-width: 640px) {

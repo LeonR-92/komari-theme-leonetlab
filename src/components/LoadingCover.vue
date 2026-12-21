@@ -51,7 +51,16 @@ function handleLogoError(event: Event) {
   logoVisible.value = false
 }
 
+function handleKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || event.defaultPrevented)
+    return
+  event.preventDefault()
+  event.stopPropagation()
+  emit('skip')
+}
+
 onMounted(() => {
+  document.addEventListener('keydown', handleKeydown)
   ;[620, 1460, 2440].forEach((delay, index) => {
     timers.push(window.setTimeout(() => {
       phaseIndex.value = index + 1
@@ -59,7 +68,10 @@ onMounted(() => {
   })
 })
 
-onUnmounted(() => timers.forEach(timer => window.clearTimeout(timer)))
+onUnmounted(() => {
+  document.removeEventListener('keydown', handleKeydown)
+  timers.forEach(timer => window.clearTimeout(timer))
+})
 </script>
 
 <template>
@@ -124,7 +136,7 @@ onUnmounted(() => timers.forEach(timer => window.clearTimeout(timer)))
         </div>
         <div>
           <dt>TRANSPORT</dt><dd class="is-text">
-            {{ appStore.rpcTransportMode.toUpperCase() }}
+            {{ (nodesStore.activeTransport || appStore.rpcTransportMode).toUpperCase() }}
           </dd>
         </div>
       </dl>
@@ -150,7 +162,7 @@ onUnmounted(() => timers.forEach(timer => window.clearTimeout(timer)))
   --intro-accent: var(--lnl-green);
   --intro-cyan: var(--lnl-cyan);
   position: fixed;
-  z-index: 100;
+  z-index: var(--lnl-z-intro, 130);
   inset: 0;
   display: grid;
   place-items: center;
@@ -290,9 +302,8 @@ onUnmounted(() => timers.forEach(timer => window.clearTimeout(timer)))
   justify-self: end;
   opacity: 0;
   transform: translate3d(-12px, 10px, 0) scale(0.92);
-  filter: blur(16px);
-  animation: intro-globe-in 1.05s 0.04s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  will-change: opacity, transform, filter;
+  animation: intro-globe-in 760ms 0.04s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: opacity, transform;
 }
 
 .lnl-intro-globe-hud {
@@ -410,7 +421,9 @@ onUnmounted(() => timers.forEach(timer => window.clearTimeout(timer)))
 .lnl-intro-telemetry dd {
   margin: 5px 0 0;
   color: var(--intro-accent);
-  font: 600 20px/1 var(--font-mono);
+  font: 600 20px/1 var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
 }
 .lnl-intro-telemetry dd.is-text {
   font-size: 10px;
@@ -464,7 +477,8 @@ onUnmounted(() => timers.forEach(timer => window.clearTimeout(timer)))
   z-index: 8;
   right: max(24px, var(--lnl-safe-right, env(safe-area-inset-right, 0px)));
   bottom: calc(var(--lnl-safe-bottom, env(safe-area-inset-bottom, 0px)) + 36px);
-  padding: 7px 10px;
+  min-height: 36px;
+  padding: 7px 12px;
   border: 1px solid color-mix(in srgb, var(--intro-accent) 24%, transparent);
   border-radius: var(--lnl-radius-control);
   background: color-mix(in srgb, var(--intro-bg) 78%, transparent);
@@ -472,11 +486,31 @@ onUnmounted(() => timers.forEach(timer => window.clearTimeout(timer)))
   font: 9px/1 var(--font-mono);
   letter-spacing: 0.12em;
   cursor: pointer;
+  transition:
+    border-color 150ms ease,
+    color 150ms ease,
+    background-color 150ms ease,
+    transform 120ms var(--lnl-ease-out);
 }
 .lnl-intro-skip:hover,
 .lnl-intro-skip:focus-visible {
   border-color: var(--intro-accent);
+  background: color-mix(in srgb, var(--intro-accent) 10%, var(--intro-bg));
   color: var(--intro-accent);
+}
+.lnl-intro-skip:active {
+  transform: scale(0.96);
+}
+.lnl-intro-skip:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--intro-accent) 46%, transparent);
+  outline-offset: 2px;
+}
+
+@media (pointer: coarse) {
+  .lnl-intro-skip {
+    min-height: 44px;
+    padding: 10px 14px;
+  }
 }
 
 .phase-enter-active,
@@ -534,10 +568,13 @@ onUnmounted(() => timers.forEach(timer => window.clearTimeout(timer)))
 }
 
 .lnl-intro.lnl-intro-exit-leave-active {
-  transition: background-color 0.72s 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    background-color 0.72s 0.24s cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 0.56s 0.34s cubic-bezier(0.4, 0, 0.2, 1);
 }
 .lnl-intro.lnl-intro-exit-leave-to {
   background-color: transparent;
+  opacity: 0;
 }
 .lnl-intro.lnl-intro-exit-leave-active :is(.lnl-intro-grid, .lnl-intro-ocean) {
   transition:
@@ -578,7 +615,6 @@ onUnmounted(() => timers.forEach(timer => window.clearTimeout(timer)))
   to {
     opacity: 1;
     transform: none;
-    filter: blur(0);
   }
 }
 @keyframes intro-copy-in {
@@ -679,8 +715,24 @@ onUnmounted(() => timers.forEach(timer => window.clearTimeout(timer)))
   .phase-enter-active,
   .phase-leave-active,
   .telemetry-value-enter-active,
-  .telemetry-value-leave-active {
+  .telemetry-value-leave-active,
+  .lnl-intro-skip {
     transition: none;
   }
+}
+
+:global(html.is-motion-reduced) .lnl-intro-grid,
+:global(html.is-motion-reduced) .lnl-intro-ocean,
+:global(html.is-motion-reduced) .lnl-intro-globe,
+:global(html.is-motion-reduced) .lnl-intro-copy > *,
+:global(html.is-motion-reduced) .lnl-intro-telemetry,
+:global(html.is-motion-reduced) .lnl-intro-progress i {
+  animation: none !important;
+  opacity: 1;
+  transform: none;
+}
+
+:global(html.is-motion-reduced) .lnl-intro-skip {
+  transition: none;
 }
 </style>

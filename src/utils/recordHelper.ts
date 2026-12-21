@@ -220,6 +220,8 @@ export function fillMissingTimePoints<T extends { time?: string, updated_at?: st
 ): T[] {
   if (!data.length)
     return []
+  if (!Number.isFinite(intervalSec) || intervalSec <= 0)
+    return data
 
   const getTime = (item: T) => {
     const raw = item.time ?? item.updated_at ?? ''

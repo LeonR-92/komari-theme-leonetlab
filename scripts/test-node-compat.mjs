@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import { detectVisitorClient } from '../src/utils/clientDetection.ts'
 import {
+  EDITORIAL_ACCENT_COLORS,
+  EDITORIAL_ACCENTS,
+  EDITORIAL_THEME_COLORS,
+} from '../src/utils/editorialPalettes.ts'
+import {
   calculateDailyCostCNY,
+  calculateMonthlyAverageCostCNY,
   calculateTotalDailyCostCNY,
   calculateTotalMonthlyAverageCostCNY,
   calculateTotalValueCNY,
@@ -10,9 +16,24 @@ import {
   formatNodeMonthlyCost,
   formatNodeRecurringCost,
   formatRecurringCostTooltip,
+  sanitizeExchangeRates,
 } from '../src/utils/financeHelper.ts'
 import { alignGpuHistorySeries } from '../src/utils/gpuHistory.ts'
-import { formatDateTime, formatTrafficCycleLabel, formatTrafficCycleShortBadge } from '../src/utils/helper.ts'
+import {
+  computeTrafficBurnForecast,
+  computeTrafficCycleProgress,
+  escapeHtmlText,
+  formatBytes,
+  formatBytesSplit,
+  formatBytesWithConfig,
+  formatDateTime,
+  formatTrafficCycleCountdown,
+  formatTrafficCycleLabel,
+  formatTrafficCycleShortBadge,
+  formatTrafficLimitPolicy,
+  isNodeMatchSearch,
+  sanitizeSafeUrl,
+} from '../src/utils/helper.ts'
 import { isMetricCapabilityUnavailable } from '../src/utils/metricCompatibility.ts'
 import { normalizeUuidCollection } from '../src/utils/nodeResponse.ts'
 import { normalizeNodeGpuSnapshot } from '../src/utils/nodeStatus.ts'
@@ -36,7 +57,7 @@ import {
   getSparsePointSymbolSize,
 } from '../src/utils/recordHelper.ts'
 import { normalizeRecordCollection, normalizeTimedRecordCollection } from '../src/utils/recordResponse.ts'
-import { getDaysUntilExpired } from '../src/utils/tagHelper.ts'
+import { getDaysUntilExpired, getExpireStatus, parseTags } from '../src/utils/tagHelper.ts'
 
 const nodeA = { uuid: 'node-a', name: 'Tokyo' }
 const nodeB = { uuid: 'node-b', name: 'Frankfurt' }
@@ -371,6 +392,14 @@ assert.equal(
 )
 assert.equal(formatTrafficCycleLabel('agent'), null)
 assert.equal(formatTrafficCycleShortBadge('fixed_days'), '固定周期')
+assert.equal(formatTrafficLimitPolicy('max'), '取单向最大值')
+assert.equal(formatTrafficLimitPolicy('sum'), '双向合计')
+assert.equal(formatTrafficCycleCountdown('0001-01-01T00:00:00Z'), null)
+assert.equal(formatTrafficCycleCountdown('2027-01-05T00:00:00Z', Date.parse('2027-01-01T00:00:00Z')), '距重置 4 天')
+assert.equal(formatTrafficCycleCountdown('2027-01-01T12:00:00Z', Date.parse('2027-01-01T00:00:00Z')), '距重置 12 小时')
+assert.equal(formatTrafficCycleCountdown('2027-01-01T00:00:00Z', Date.parse('2027-01-01T00:00:00Z')), '即将重置')
+assert.equal(computeTrafficCycleProgress('0001-01-01T00:00:00Z', '2027-01-01T00:00:00Z'), null)
+assert.equal(computeTrafficCycleProgress('2027-01-01T00:00:00Z', '2027-01-11T00:00:00Z', Date.parse('2027-01-06T00:00:00Z')), 50)
 
 // Binary-friendly (base-1024) Y-axis calculations prevent decimal byte tick artifacts like 476.8 MB / 953.7 MB.
 const ramAxis = computeBinaryByteAxis([1.9 * 1024 ** 3, 2.0 * 1024 ** 3])
@@ -410,4 +439,153 @@ const perSeriesInterval = Math.min(
 )
 assert.equal(perSeriesInterval, 30 * 60)
 
-console.log('Komari 1.2.5-fix1 through 1.6.2 node, GPU, record, and Ping metric compatibility passed.')
+// 1.7.1-b regression checks: fractional byte clamping, URL/HTML sanitization, tag trimming, GPU partial fields & null-safe search.
+assert.equal(formatBytes(0.2), '0.2 B')
+assert.equal(formatBytes(0.5), '0.5 B')
+assert.equal(formatBytesWithConfig(0.5), '1 B')
+assert.deepEqual(formatBytesSplit(0.5), { value: '1', unit: 'B' })
+assert.equal(formatBytes(Number.NaN), '0 B')
+assert.equal(formatBytes(-5), '0 B')
+
+assert.equal(sanitizeSafeUrl('https://example.com/path?a=1'), 'https://example.com/path?a=1')
+assert.equal(sanitizeSafeUrl('http://example.com'), 'http://example.com')
+assert.equal(sanitizeSafeUrl('/admin'), '/admin')
+assert.equal(sanitizeSafeUrl('javascript:alert(1)'), '')
+assert.equal(sanitizeSafeUrl('vbscript:msgbox(1)'), '')
+assert.equal(sanitizeSafeUrl('data:text/html,<svg/onload=alert(1)>'), '')
+assert.equal(sanitizeSafeUrl('//evil.example/a'), '')
+assert.equal(sanitizeSafeUrl('/\\evil.example/a'), '')
+assert.equal(sanitizeSafeUrl('https://example.com/\nfoo'), '')
+
+assert.equal(escapeHtmlText('<img src="x" onerror=\'a&b\'>'), '&lt;img src=&quot;x&quot; onerror=&#39;a&amp;b&#39;&gt;')
+
+const parsedSpacedTags = parseTags(' CN2<blue> ; BGP<green> ; 电信 ')
+assert.deepEqual(parsedSpacedTags.map(tag => ({ text: tag.text, color: tag.color })), [
+  { text: 'CN2', color: 'blue' },
+  { text: 'BGP', color: 'green' },
+  { text: '电信', color: 'gold' },
+])
+
+// Zero gpu_average_usage with gpu_count=0 must not clobber legacy gpu reading, and optional GPU subfields must survive.
+assert.equal(normalizeNodeGpuSnapshot({ gpu: 42, gpu_average_usage: 0, gpu_count: 0 }).gpu, 42)
+assert.deepEqual(normalizeNodeGpuSnapshot({
+  gpu: 10,
+  gpu_count: 1,
+  gpu_average_usage: 65,
+  gpu_detailed_info: [{ name: 'RTX 4090', utilization: 65, memory_total: 24_576, memory_used: 8_192 }],
+}), {
+  gpu: 65,
+  gpu_count: 1,
+  gpu_average_usage: 65,
+  gpu_detailed_info: [{ name: 'RTX 4090', memory_total: 24_576, memory_used: 8_192, utilization: 65, temperature: 0 }],
+})
+
+// Null-safe node search across name/region/os/cpu/group/tags/remark/public_remark.
+assert.equal(isNodeMatchSearch({ name: 'Tokyo', os: null, cpu_name: undefined, public_remark: 'CN2 GIA' }, 'gia'), true)
+assert.equal(isNodeMatchSearch({ name: 'Tokyo', os: null, tags: 'bgp;ipv6' }, 'ipv6'), true)
+assert.equal(isNodeMatchSearch({ name: null, os: null, cpu_name: null }, 'missing'), false)
+
+// 1.7.1-c regression checks: timezone cycle formatting, sub-day expiry, prototype guards, cross-node record isolation, negative GPU clamping, FX fallback.
+assert.equal(
+  formatTrafficCycleLabel('monthly', 2, '2026-12-01T16:30:00Z', '2027-01-01T16:30:00Z', false, 'Asia/Shanghai'),
+  '月度周期 · 每月 2 日重置（12/02–01/02）',
+)
+assert.equal(
+  formatTrafficCycleLabel('monthly', 1, '2026-12-01T16:30:00Z', '2027-01-01T16:30:00Z', false, 'UTC'),
+  '月度周期 · 每月 1 日重置（12/01–01/01）',
+)
+
+const twoHoursAhead = new Date(Date.now() + 2 * 3600_000).toISOString()
+assert.equal(getDaysUntilExpired(twoHoursAhead), 1)
+assert.equal(getExpireStatus(twoHoursAhead), 'critical')
+const twoHoursAgo = new Date(Date.now() - 2 * 3600_000).toISOString()
+assert.equal(getDaysUntilExpired(twoHoursAgo), -1)
+assert.equal(getExpireStatus(twoHoursAgo), 'expired')
+
+// Prototype-polluting UUID keys must be rejected cleanly.
+const safeNodes = normalizeUuidCollection([
+  { uuid: '__proto__', name: 'evil-proto' },
+  { uuid: 'constructor', name: 'evil-ctor' },
+  { uuid: 'prototype', name: 'evil-pt' },
+  nodeA,
+])
+assert.deepEqual(safeNodes, { 'node-a': nodeA })
+
+// Cross-node record leakage must be blocked when uuid is absent or null in a map response.
+assert.deepEqual(
+  normalizeRecordCollection({ records: { 'node-a': [{ time: '2026-07-20T08:00:00Z', cpu: 50 }] } }, 'node-b'),
+  [],
+)
+assert.deepEqual(
+  normalizeRecordCollection({ records: { 'node-a': [{ time: '2026-07-20T08:00:00Z', cpu: 50 }], 'node-b': null } }, 'node-b'),
+  [],
+)
+
+// Negative GPU sentinel values must clamp to >= 0.
+assert.deepEqual(normalizeNodeGpuSnapshot({
+  gpu: -1,
+  gpu_count: 1,
+  gpu_average_usage: -5,
+  gpu_detailed_info: [{ name: 'RTX 4090', utilization: -2, memory_total: -10, memory_used: -4, temperature: -1 }],
+}), {
+  gpu: 0,
+  gpu_count: 1,
+  gpu_average_usage: 0,
+  gpu_detailed_info: [{ name: 'RTX 4090', memory_total: 0, memory_used: 0, utilization: 0, temperature: 0 }],
+})
+
+// Invalid intervalSec <= 0 must return input safely without infinite loop.
+const singleSample = [{ time: '2026-07-20T08:00:00Z', cpu: 25 }]
+assert.deepEqual(fillMissingTimePoints(singleSample, 0, 3600), singleSample)
+assert.deepEqual(fillMissingTimePoints(singleSample, -60, 3600), singleSample)
+
+// Exchange-rate sanitization must preserve valid core currencies and fall back missing obscure ones.
+const partialRates = sanitizeExchangeRates({ USD: 0.145, EUR: 0.125, GBP: 0.108, JPY: 22.5, HKD: 1.13, TRY: -1 })
+assert.ok(partialRates !== null)
+assert.equal(partialRates.USD, 0.145)
+assert.equal(partialRates.CNY, 1)
+assert.equal(partialRates.TRY, DEFAULT_EXCHANGE_RATES.TRY)
+assert.equal(sanitizeExchangeRates({ USD: 0.145 }), null)
+
+// Warm Paper Editorial must expose 6 full paper-ink palettes with distinct light & dark paper colors.
+assert.deepEqual(EDITORIAL_ACCENTS, ['terracotta', 'sage', 'slate', 'amber', 'plum', 'crimson'])
+const hexColorPattern = /^#[0-9a-f]{6}$/i
+const lightPaperSet = new Set()
+const darkPaperSet = new Set()
+for (const key of EDITORIAL_ACCENTS) {
+  const accent = EDITORIAL_ACCENT_COLORS[key]
+  const paper = EDITORIAL_THEME_COLORS[key]
+  assert.ok(accent && paper, `Missing editorial palette definition for ${key}`)
+  assert.match(accent.light.primary, hexColorPattern)
+  assert.match(accent.light.secondary, hexColorPattern)
+  assert.match(accent.dark.primary, hexColorPattern)
+  assert.match(accent.dark.secondary, hexColorPattern)
+  assert.match(paper.light, hexColorPattern)
+  assert.match(paper.dark, hexColorPattern)
+  lightPaperSet.add(paper.light.toLowerCase())
+  darkPaperSet.add(paper.dark.toLowerCase())
+}
+assert.equal(lightPaperSet.size, 6)
+assert.equal(darkPaperSet.size, 6)
+
+// 1.7.1-f regression checks: Komari 1.7.0 fixed_days ledger labels, burn forecast, and aligned monthly cost math.
+assert.equal(
+  formatTrafficCycleLabel('fixed_days', undefined, '2026-12-01T00:00:00Z', '2026-12-11T00:00:00Z', false, 'UTC', 10),
+  '固定 10 天周期（12/01–12/11）',
+)
+assert.equal(computeTrafficBurnForecast(20, 4), null)
+assert.deepEqual(computeTrafficBurnForecast(45, 50), {
+  projectedPercent: 90,
+  level: 'warn',
+  label: '预计周期末 90%',
+})
+assert.deepEqual(computeTrafficBurnForecast(60, 50), {
+  projectedPercent: 120,
+  level: 'danger',
+  label: '预计超额至 120%',
+})
+// Annual node ($119 / 365d) must match /12 monthly average across cards and fleet summary.
+assert.ok(Math.abs(calculateMonthlyAverageCostCNY({ price: 119, billing_cycle: 365, currency: 'CNY', tags: '' }, DEFAULT_EXCHANGE_RATES) - (119 / 12)) < 1e-9)
+assert.ok(Math.abs(calculateMonthlyAverageCostCNY({ price: 60, billing_cycle: 180, currency: 'CNY', tags: '' }, DEFAULT_EXCHANGE_RATES) - 10) < 1e-9)
+
+console.log('Komari 1.2.5-fix1 through 1.7.0 node, GPU, record, traffic ledger, and Ping metric compatibility passed.')

@@ -6,10 +6,11 @@ import VChart from 'vue-echarts'
 import { Empty } from '@/components/ui/empty'
 import { Spinner } from '@/components/ui/spinner'
 import { useMotionPreference } from '@/composables/useMotionPreference'
-import { PALETTE_ACCENT_COLORS, useAppStore } from '@/stores/app'
+import { EDITORIAL_ACCENT_COLORS, EDITORIAL_THEME_COLORS, PALETTE_ACCENT_COLORS, useAppStore } from '@/stores/app'
 import { useNodesStore } from '@/stores/nodes'
 import { ensureWorldMapRegistered } from '@/utils/echartsWorldMap'
 import { getCoordByCode, getCountryCodeFromRegion } from '@/utils/geoHelper'
+import { escapeHtmlText } from '@/utils/helper'
 import { isMobileLike } from '@/utils/mobilePerf'
 import { getRegionDisplayName } from '@/utils/regionHelper'
 import '@/utils/echarts'
@@ -24,6 +25,7 @@ interface EarthMapPoint {
 
 const props = defineProps<{
   nodes?: NodeData[]
+  framed?: boolean
 }>()
 
 const appStore = useAppStore()
@@ -89,7 +91,24 @@ function hexToRgba(hex: string, alpha: number): string {
 
 const chartThemeColors = computed(() => {
   const mode = appStore.isDark ? 'dark' : 'light'
-  const accent = PALETTE_ACCENT_COLORS[appStore.colorPalette]?.[mode]?.primary ?? '#167a56'
+  const accent = appStore.isEditorial
+    ? (EDITORIAL_ACCENT_COLORS[appStore.editorialAccent]?.[mode]?.primary ?? '#d97757')
+    : (PALETTE_ACCENT_COLORS[appStore.colorPalette]?.[mode]?.primary ?? '#167a56')
+  if (appStore.isEditorial) {
+    const edPaper = EDITORIAL_THEME_COLORS[appStore.editorialAccent]?.[mode] ?? EDITORIAL_THEME_COLORS.terracotta[mode]
+    return {
+      areaColor: appStore.isDark ? 'rgba(244, 242, 236, 0.09)' : 'rgba(20, 20, 19, 0.07)',
+      borderColor: appStore.isDark ? 'rgba(244, 242, 236, 0.07)' : 'rgba(20, 20, 19, 0.08)',
+      hoverBorderColor: hexToRgba(accent, appStore.isDark ? 0.9 : 0.88),
+      activeAreaColor: hexToRgba(accent, appStore.isDark ? 0.52 : 0.36),
+      offlineAreaColor: appStore.isDark ? 'rgba(212, 163, 93, 0.32)' : 'rgba(184, 134, 68, 0.24)',
+      activeBorderColor: hexToRgba(accent, appStore.isDark ? 0.95 : 0.92),
+      offlineBorderColor: appStore.isDark ? 'rgba(212, 163, 93, 0.8)' : 'rgba(184, 134, 68, 0.85)',
+      tooltipBg: hexToRgba(edPaper, 0.96),
+      tooltipText: appStore.isDark ? '#f5f1ea' : '#141413',
+      tooltipBorder: hexToRgba(accent, appStore.isDark ? 0.28 : 0.22),
+    }
+  }
   return {
     areaColor: appStore.isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.06)',
     borderColor: appStore.isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 23, 42, 0.06)',
@@ -98,8 +117,13 @@ const chartThemeColors = computed(() => {
     offlineAreaColor: appStore.isDark ? 'rgba(234, 179, 8, 0.32)' : 'rgba(202, 138, 4, 0.22)',
     activeBorderColor: hexToRgba(accent, appStore.isDark ? 0.95 : 0.92),
     offlineBorderColor: appStore.isDark ? 'rgba(234, 179, 8, 0.8)' : 'rgba(202, 138, 4, 0.88)',
+    tooltipBg: appStore.isDark ? 'rgba(28, 34, 32, 0.95)' : 'rgba(255, 255, 255, 0.95)',
+    tooltipText: appStore.isDark ? 'rgba(255, 255, 255, 0.9)' : 'rgba(15, 23, 42, 0.9)',
+    tooltipBorder: appStore.isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.1)',
   }
 })
+
+const pointsByCode = computed(() => new Map(points.value.map(point => [point.code, point])))
 
 const mapSeriesData = computed(() => points.value.map(point => ({
   name: point.code,
@@ -130,6 +154,28 @@ const chartOption = computed<EChartsOption>(() => ({
   animation: !isMobileLike && !motionReduced.value,
   animationDurationUpdate: 300,
   animationEasingUpdate: 'cubicOut',
+  tooltip: {
+    trigger: 'item',
+    confine: true,
+    backgroundColor: chartThemeColors.value.tooltipBg,
+    borderColor: chartThemeColors.value.tooltipBorder,
+    borderWidth: 1,
+    padding: [6, 10],
+    textStyle: {
+      color: chartThemeColors.value.tooltipText,
+      fontSize: 12,
+    },
+    formatter: (params: unknown) => {
+      const name = typeof (params as { name?: unknown })?.name === 'string'
+        ? (params as { name: string }).name
+        : ''
+      const point = pointsByCode.value.get(name)
+      if (!point)
+        return ''
+      const selectedHint = appStore.nodeRegionFilter === point.code ? ' · 已筛选（点击取消）' : ' · 点击筛选'
+      return `<div style="font-weight:600;margin-bottom:2px">${escapeHtmlText(point.name)} (${escapeHtmlText(point.code)})</div><div style="font-size:11px;opacity:0.8">在线 ${point.online} / 总计 ${point.total} 台${selectedHint}</div>`
+    },
+  },
   series: [
     {
       type: 'map',
@@ -160,6 +206,17 @@ const chartOption = computed<EChartsOption>(() => ({
     },
   ],
 }))
+
+function handleMapClick(params: unknown) {
+  const name = typeof (params as { name?: unknown })?.name === 'string'
+    ? (params as { name: string }).name
+    : ''
+  if (!name || !pointsByCode.value.has(name))
+    return
+  appStore.nodeRegionFilter = appStore.nodeRegionFilter === name ? '' : name
+  const section = document.querySelector('.ed-nodes-section, .node-info')
+  section?.scrollIntoView({ behavior: motionReduced.value ? 'auto' : 'smooth', block: 'start' })
+}
 
 onMounted(async () => {
   loading.value = true
@@ -200,13 +257,14 @@ onMounted(async () => {
         </div>
       </div>
 
-      <div class="relative flex-1 w-full -translate-y-1/6">
+      <div class="relative z-[3] flex-1 w-full" :class="props.framed ? 'overflow-hidden rounded-xl' : '-translate-y-1/6'">
         <Spinner :show="loading" class="h-full w-full" content-class="!bg-transparent">
           <VChart
             v-if="mapName"
             :option="chartOption"
             autoresize
-            class="h-full w-full"
+            class="h-full w-full cursor-pointer"
+            @click="handleMapClick"
           />
           <Empty
             v-else-if="loadError"

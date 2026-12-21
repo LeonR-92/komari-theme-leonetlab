@@ -2,11 +2,13 @@
 import type { ColorPalette, CursorStyle, EditorialAccent, ThemeMode, UiStyle } from '@/stores/app'
 import { Icon } from '@iconify/vue'
 import { computed, onMounted, onUnmounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useAppearanceController } from '@/composables/useAppearanceController'
 import { useMotionPreference } from '@/composables/useMotionPreference'
-import { EDITORIAL_ACCENT_COLORS, PALETTE_ACCENT_COLORS, useAppStore } from '@/stores/app'
+import { EDITORIAL_ACCENT_COLORS, EDITORIAL_THEME_COLORS, PALETTE_ACCENT_COLORS, useAppStore } from '@/stores/app'
 
 const appStore = useAppStore()
+const route = useRoute()
 const { motionReduced } = useMotionPreference()
 const {
   appearancePanelOpen,
@@ -29,7 +31,7 @@ const {
 } = useAppearanceController()
 
 const introReplayAvailable = computed(() =>
-  Boolean(appStore.publicSettings?.theme_settings?.introAnimationEnabled) && !motionReduced.value,
+  appStore.introAnimationEnabled && !motionReduced.value,
 )
 
 function replayIntro() {
@@ -60,9 +62,12 @@ const paletteDefs: Array<{ value: ColorPalette, label: string }> = [
 ]
 
 const editorialAccentDefs: Array<{ value: EditorialAccent, label: string }> = [
-  { value: 'terracotta', label: '陶土橙' },
-  { value: 'sage', label: '鼠尾草绿' },
-  { value: 'slate', label: '石板蓝' },
+  { value: 'terracotta', label: '陶土暖纸' },
+  { value: 'sage', label: '松烟青纸' },
+  { value: 'slate', label: '青石墨纸' },
+  { value: 'amber', label: '琥珀古籍' },
+  { value: 'plum', label: '梅染宣纸' },
+  { value: 'crimson', label: '朱砂印笺' },
 ]
 
 const paletteOptions = computed(() => {
@@ -85,6 +90,7 @@ const editorialAccentOptions = computed(() => {
       ...item,
       color: accents.primary,
       secondary: accents.secondary,
+      paper: EDITORIAL_THEME_COLORS[item.value][mode],
     }
   })
 })
@@ -102,6 +108,12 @@ const selectedModeIndex = computed(() =>
 )
 const selectedCursorIndex = computed(() =>
   Math.max(0, cursorOptions.findIndex(option => option.value === selectedCursor.value)),
+)
+const selectedPaletteIndex = computed(() =>
+  Math.max(0, paletteOptions.value.findIndex(option => option.value === selectedPalette.value)),
+)
+const selectedEditorialAccentIndex = computed(() =>
+  Math.max(0, editorialAccentOptions.value.findIndex(option => option.value === selectedEditorialAccent.value)),
 )
 
 function isEventWithinElement(event: PointerEvent, element: HTMLElement | null): boolean {
@@ -143,10 +155,48 @@ function handleDocumentPointerDown(event: PointerEvent) {
   closeAppearancePanel()
 }
 
+function getPanelFocusableElements(): HTMLElement[] {
+  const panel = appearancePanel.value
+  if (!panel)
+    return []
+  return Array.from(
+    panel.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ),
+  ).filter(el => el.offsetParent !== null)
+}
+
 function handleDocumentKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape' && appearancePanelOpen.value) {
+  if (!appearancePanelOpen.value)
+    return
+  if (event.key === 'Escape') {
+    if (event.defaultPrevented || document.querySelector('[role="dialog"][data-state="open"]'))
+      return
     event.preventDefault()
+    event.stopImmediatePropagation()
     closeAppearancePanel(true)
+    return
+  }
+  if (event.key === 'Tab') {
+    const focusables = getPanelFocusableElements()
+    if (!focusables.length)
+      return
+    const first = focusables[0]!
+    const last = focusables.at(-1)!
+    const active = document.activeElement as HTMLElement | null
+    if (!active || !appearancePanel.value?.contains(active)) {
+      event.preventDefault()
+      ;(event.shiftKey ? last : first).focus()
+      return
+    }
+    if (event.shiftKey && active === first) {
+      event.preventDefault()
+      last.focus()
+    }
+    else if (!event.shiftKey && active === last) {
+      event.preventDefault()
+      first.focus()
+    }
   }
 }
 
@@ -162,6 +212,10 @@ onMounted(() => {
 })
 
 watch(motionReduced, reduced => reduced && void settleThemeTransitionImmediately())
+watch(() => route.fullPath, () => {
+  if (appearancePanelOpen.value)
+    closeAppearancePanel(false)
+})
 
 onUnmounted(() => {
   document.removeEventListener('visibilitychange', handleVisibilityChange)
@@ -237,8 +291,16 @@ onUnmounted(() => {
         </fieldset>
 
         <fieldset v-if="selectedUiStyle === 'editorial'">
-          <legend>纸墨点缀</legend>
-          <div class="lnl-palette-grid is-editorial-accents">
+          <legend>纸墨配色</legend>
+          <div
+            class="lnl-palette-grid is-editorial-accents"
+            :style="{
+              '--palette-col': selectedEditorialAccentIndex % 2,
+              '--palette-row': Math.floor(selectedEditorialAccentIndex / 2),
+              '--palette-rows': Math.ceil(editorialAccentOptions.length / 2),
+            }"
+          >
+            <span class="lnl-palette-thumb" aria-hidden="true" />
             <button
               v-for="option in editorialAccentOptions"
               :key="option.value"
@@ -248,7 +310,7 @@ onUnmounted(() => {
               :aria-pressed="selectedEditorialAccent === option.value"
               @click="requestAppearance({ editorialAccent: option.value })"
             >
-              <i :style="{ '--swatch': option.color, '--swatch-secondary': option.secondary }" />
+              <i :style="{ '--swatch': option.color, '--swatch-secondary': option.secondary, '--swatch-paper': option.paper }" />
               <span>{{ option.label }}</span>
               <Icon
                 icon="tabler:check"
@@ -264,7 +326,15 @@ onUnmounted(() => {
 
         <fieldset v-else>
           <legend>配色</legend>
-          <div class="lnl-palette-grid">
+          <div
+            class="lnl-palette-grid"
+            :style="{
+              '--palette-col': selectedPaletteIndex % 2,
+              '--palette-row': Math.floor(selectedPaletteIndex / 2),
+              '--palette-rows': Math.ceil(paletteOptions.length / 2),
+            }"
+          >
+            <span class="lnl-palette-thumb" aria-hidden="true" />
             <button
               v-for="option in paletteOptions"
               :key="option.value"
@@ -350,7 +420,6 @@ onUnmounted(() => {
 <style scoped>
 .lnl-appearance-panel {
   transform-origin: top right;
-  will-change: transform, opacity;
   position: fixed;
   z-index: var(--lnl-z-popover, 70);
   top: calc(var(--lnl-safe-top, env(safe-area-inset-top, 0px)) + 76px);
@@ -399,10 +468,10 @@ onUnmounted(() => {
 }
 
 :global(.dark) .lnl-appearance-panel.is-editorial {
-  border-color: rgba(244, 242, 236, 0.16);
-  background: #1c1b19;
+  border-color: var(--ed-line-strong, rgba(244, 242, 236, 0.16));
+  background: var(--ed-surface-raised, #1e1a17);
   box-shadow: 0 22px 54px rgba(0, 0, 0, 0.45);
-  color: #f4f2ec;
+  color: var(--ed-ink, #f4f2ec);
 }
 
 .lnl-appearance-panel > header {
@@ -473,16 +542,20 @@ onUnmounted(() => {
   width: calc((100% - 8px - (var(--segment-count, 3) - 1) * 5px) / var(--segment-count, 3));
   border-radius: calc(var(--lnl-radius-control) - 3px);
   background: var(--lnl-surface-raised);
-  box-shadow: 0 4px 13px color-mix(in srgb, #000 8%, transparent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--lnl-green) 24%, transparent),
+    0 4px 13px color-mix(in srgb, #000 8%, transparent);
   transform: translate3d(calc(var(--segment-index, 0) * 100% + var(--segment-index, 0) * 5px), 0, 0);
-  transition: transform 240ms var(--lnl-ease-emphasis);
+  transition: transform 280ms var(--lnl-ease-spring, cubic-bezier(0.34, 1.32, 0.64, 1));
   pointer-events: none;
 }
 
 .lnl-appearance-panel.is-editorial .lnl-appearance-segments::before {
   background: var(--ed-surface-raised, #fff);
-  box-shadow: 0 2px 8px rgba(20, 20, 19, 0.08);
-  transition-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--ed-accent) 26%, var(--ed-line-strong)),
+    0 2px 8px rgba(20, 20, 19, 0.08);
+  transition-timing-function: var(--lnl-ease-spring, cubic-bezier(0.34, 1.32, 0.64, 1));
 }
 
 .lnl-appearance-segments.is-cursor,
@@ -562,6 +635,7 @@ onUnmounted(() => {
 @media (prefers-reduced-motion: reduce) {
   .lnl-appearance-panel button,
   .lnl-appearance-segments::before,
+  .lnl-palette-thumb,
   .lnl-palette-check {
     transition: none;
   }
@@ -572,6 +646,7 @@ onUnmounted(() => {
 
 .lnl-appearance-panel.is-motion-reduced button,
 .lnl-appearance-panel.is-motion-reduced .lnl-appearance-segments::before,
+.lnl-appearance-panel.is-motion-reduced .lnl-palette-thumb,
 .lnl-appearance-panel.is-motion-reduced .lnl-palette-check {
   transition: none;
 }
@@ -596,13 +671,40 @@ onUnmounted(() => {
 }
 
 .lnl-palette-grid {
+  position: relative;
+  isolation: isolate;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
 
 .lnl-palette-grid.is-editorial-accents {
-  grid-template-columns: 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.lnl-palette-thumb {
+  position: absolute;
+  z-index: 0;
+  top: 0;
+  left: 0;
+  width: calc((100% - 6px) / 2);
+  height: calc((100% - (var(--palette-rows, 4) - 1) * 6px) / var(--palette-rows, 4));
+  border: 1px solid color-mix(in srgb, var(--lnl-green) 58%, var(--border));
+  border-radius: calc(var(--lnl-radius-control) - 3px);
+  background: color-mix(in srgb, var(--lnl-green) 10%, var(--lnl-surface-raised));
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--lnl-green) 12%, transparent);
+  transform: translate3d(calc(var(--palette-col, 0) * (100% + 6px)), calc(var(--palette-row, 0) * (100% + 6px)), 0);
+  transition:
+    transform 280ms var(--lnl-ease-spring, cubic-bezier(0.34, 1.32, 0.64, 1)),
+    border-color 180ms var(--lnl-ease-out),
+    background-color 180ms var(--lnl-ease-out);
+  pointer-events: none;
+}
+
+.lnl-appearance-panel.is-editorial .lnl-palette-thumb {
+  border-color: color-mix(in srgb, var(--ed-accent) 62%, var(--ed-line-strong));
+  background: color-mix(in srgb, var(--ed-accent) 11%, var(--ed-surface-raised));
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--ed-accent) 14%, transparent);
 }
 
 .lnl-palette-grid button {
@@ -620,14 +722,14 @@ onUnmounted(() => {
 }
 
 .lnl-palette-grid button.active {
-  border-color: color-mix(in srgb, var(--lnl-green) 56%, var(--border));
-  background: color-mix(in srgb, var(--lnl-green) 8%, transparent);
+  border-color: transparent;
+  background: transparent;
   color: var(--foreground);
 }
 
 .lnl-appearance-panel.is-editorial .lnl-palette-grid button.active {
-  border-color: color-mix(in srgb, var(--ed-accent, #d97757) 58%, var(--ed-line, #e6e3da));
-  background: color-mix(in srgb, var(--ed-accent, #d97757) 9%, transparent);
+  border-color: transparent;
+  background: transparent;
   color: var(--ed-ink, #141413);
 }
 
@@ -659,6 +761,11 @@ onUnmounted(() => {
   transition:
     transform 160ms var(--lnl-ease-out),
     box-shadow 160ms ease;
+}
+
+.lnl-palette-grid.is-editorial-accents i {
+  border-color: color-mix(in srgb, var(--swatch) 46%, var(--ed-line-strong, rgba(20, 20, 19, 0.2)));
+  background: linear-gradient(135deg, var(--swatch-paper, var(--ed-bg)) 0% 45%, var(--swatch) 49% 100%);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -782,11 +889,18 @@ onUnmounted(() => {
   }
 }
 
-.lnl-cache-panel-enter-active,
-.lnl-cache-panel-leave-active {
+.lnl-cache-panel-enter-active {
+  will-change: transform, opacity;
   transition:
-    opacity 180ms ease,
+    opacity 180ms var(--lnl-ease-out),
     transform 260ms var(--lnl-ease-emphasis);
+}
+
+.lnl-cache-panel-leave-active {
+  will-change: transform, opacity;
+  transition:
+    opacity 150ms var(--lnl-ease-in),
+    transform 160ms var(--lnl-ease-in);
 }
 
 .lnl-cache-panel-enter-from,

@@ -53,7 +53,7 @@ export function formatBytes(bytes: number, decimals = 1): string {
     return '0 B'
 
   const k = 1024
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
+  const i = Math.min(Math.max(Math.floor(Math.log(bytes) / Math.log(k)), 0), BYTE_UNITS.length - 1)
   const unit = BYTE_UNITS[i] ?? LAST_BYTE_UNIT
   return `${(bytes / k ** i).toFixed(decimals)} ${unit}`
 }
@@ -79,7 +79,7 @@ export function formatBytesWithConfig(bytes: number, config?: ByteDecimalsConfig
   }
 
   const k = 1024
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
+  const i = Math.min(Math.max(Math.floor(Math.log(bytes) / Math.log(k)), 0), BYTE_UNITS.length - 1)
 
   // 获取对应单位的精度配置
   const unitKey = BYTE_UNITS[i]
@@ -125,7 +125,7 @@ export function formatBytesSplit(bytes: number, config?: ByteDecimalsConfig): { 
   }
 
   const k = 1024
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
+  const i = Math.min(Math.max(Math.floor(Math.log(bytes) / Math.log(k)), 0), BYTE_UNITS.length - 1)
 
   const unitKey = BYTE_UNITS[i]
   const decimals = (unitKey === 'TB' || unitKey === 'PB') ? mergedConfig.TB : mergedConfig[unitKey as keyof ByteDecimalsConfig]
@@ -283,25 +283,110 @@ export function getStatus(percentage: number): 'success' | 'warning' | 'error' {
   return 'error'
 }
 
+function parseValidTimestampMs(timestamp: string | Date | null | undefined): number | null {
+  if (!timestamp)
+    return null
+  const date = dayjs(timestamp)
+  if (!date.isValid() || date.year() <= 1970)
+    return null
+  return date.valueOf()
+}
+
 /**
  * 格式化时间戳为可读日期时间（过滤 Go 零值时间 `0001-01-01`）
  * @param timestamp 时间戳字符串或 Date 对象
  * @returns 格式化后的字符串，如 "2024-01-15 14:30:00"
  */
 export function formatDateTime(timestamp: string | Date | null | undefined, format = 'YYYY-MM-DD HH:mm:ss'): string {
-  if (!timestamp)
+  const ms = parseValidTimestampMs(timestamp)
+  if (ms === null)
     return '-'
 
-  const date = dayjs(timestamp)
-
-  if (!date.isValid() || date.year() <= 1970)
-    return '-'
-
-  return date.format(format)
+  return dayjs(ms).format(format)
 }
 
 /**
- * 格式化 Komari 1.6.2+ 流量周期标签（服务端账本配置 + 运行期周期区间/校准状态）
+ * 格式化流量计费/统计方向策略说明
+ */
+export function formatTrafficLimitPolicy(type?: string): string {
+  switch (type) {
+    case 'up':
+      return '仅统计上行'
+    case 'down':
+      return '仅统计下行'
+    case 'max':
+      return '取单向最大值'
+    case 'min':
+      return '取单向最小值'
+    case 'sum':
+    default:
+      return '双向合计'
+  }
+}
+
+/**
+ * 格式化下次流量周期重置倒计时（过滤 Go 零值或无效时间）
+ */
+export function formatTrafficCycleCountdown(
+  cycleEnd?: string | null,
+  nowMs = Date.now(),
+): string | null {
+  const endMs = parseValidTimestampMs(cycleEnd)
+  if (endMs === null)
+    return null
+
+  const remainingMs = endMs - nowMs
+  if (remainingMs <= 0)
+    return '即将重置'
+
+  const hours = Math.ceil(remainingMs / 3_600_000)
+  if (hours < 48)
+    return `距重置 ${Math.max(1, hours)} 小时`
+
+  const days = Math.ceil(remainingMs / 86_400_000)
+  return `距重置 ${days} 天`
+}
+
+/**
+ * 计算当前流量统计周期已推进百分比（0-100）
+ */
+export function computeTrafficCycleProgress(
+  cycleStart?: string | null,
+  cycleEnd?: string | null,
+  nowMs = Date.now(),
+): number | null {
+  const startMs = parseValidTimestampMs(cycleStart)
+  const endMs = parseValidTimestampMs(cycleEnd)
+  if (startMs === null || endMs === null || endMs <= startMs)
+    return null
+
+  const raw = ((nowMs - startMs) / (endMs - startMs)) * 100
+  return Math.min(100, Math.max(0, Math.round(raw * 10) / 10))
+}
+
+function formatMonthDayInTimeZone(ms: number, timeZone?: string | null): string {
+  const tz = typeof timeZone === 'string' ? timeZone.trim() : ''
+  if (tz) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz,
+        month: '2-digit',
+        day: '2-digit',
+      }).formatToParts(ms)
+      const month = parts.find(part => part.type === 'month')?.value
+      const day = parts.find(part => part.type === 'day')?.value
+      if (month && day)
+        return `${month}/${day}`
+    }
+    catch {
+      // Fall back to local timezone when server timezone string is unrecognized.
+    }
+  }
+  return dayjs(ms).format('MM/DD')
+}
+
+/**
+ * 格式化 Komari 1.6.2+ / 1.7.0+ 流量周期标签（服务端账本配置 + 运行期周期区间/校准状态，遵循节点或站点账本时区）
  */
 export function formatTrafficCycleLabel(
   mode?: string,
@@ -309,6 +394,8 @@ export function formatTrafficCycleLabel(
   cycleStart?: string | null,
   cycleEnd?: string | null,
   calibrated?: boolean,
+  timeZone?: string | null,
+  fixedDays?: number,
 ): string | null {
   let base: string | null = null
   if (mode === 'monthly') {
@@ -317,7 +404,9 @@ export function formatTrafficCycleLabel(
       : '月度周期'
   }
   else if (mode === 'fixed_days') {
-    base = '固定天数周期'
+    base = typeof fixedDays === 'number' && Number.isInteger(fixedDays) && fixedDays > 0
+      ? `固定 ${fixedDays} 天周期`
+      : '固定天数周期'
   }
   else if (mode === 'manual') {
     base = '手动结算周期'
@@ -329,8 +418,10 @@ export function formatTrafficCycleLabel(
     return null
   }
 
-  const startText = formatDateTime(cycleStart, 'MM/DD')
-  const endText = formatDateTime(cycleEnd, 'MM/DD')
+  const startMs = parseValidTimestampMs(cycleStart)
+  const endMs = parseValidTimestampMs(cycleEnd)
+  const startText = startMs !== null ? formatMonthDayInTimeZone(startMs, timeZone) : '-'
+  const endText = endMs !== null ? formatMonthDayInTimeZone(endMs, timeZone) : '-'
   const windowText = startText !== '-' && endText !== '-' ? `（${startText}–${endText}）` : ''
   const calibratedText = calibrated ? ' · 已校准' : ''
   return `${base}${windowText}${calibratedText}`
@@ -349,4 +440,107 @@ export function formatTrafficCycleShortBadge(mode?: string): string | null {
   if (mode === 'manual')
     return '手动周期'
   return null
+}
+
+/**
+ * 估算当前流量账本周期的消耗速率与周期末预计使用占比（仅在周期推进 >= 5% 时返回）
+ */
+export function computeTrafficBurnForecast(
+  usedPercent: number,
+  cycleProgress: number | null,
+): { projectedPercent: number, level: 'ok' | 'warn' | 'danger', label: string } | null {
+  if (
+    cycleProgress === null
+    || !Number.isFinite(usedPercent)
+    || !Number.isFinite(cycleProgress)
+    || cycleProgress < 5
+    || usedPercent <= 0
+  ) {
+    return null
+  }
+  const projected = Math.round((usedPercent / cycleProgress) * 1000) / 10
+  const level: 'ok' | 'warn' | 'danger' = projected >= 100
+    ? 'danger'
+    : projected >= 85
+      ? 'warn'
+      : 'ok'
+  const label = projected >= 100
+    ? `预计超额至 ${Math.min(999, Math.round(projected))}%`
+    : `预计周期末 ${projected.toFixed(0)}%`
+  return { projectedPercent: projected, level, label }
+}
+
+/**
+ * 严格校验 URL 安全性：仅放行相对路径（拒绝协议相对 `//` 与 `/\`）及 `http:` / `https:`。
+ */
+export function sanitizeSafeUrl(value: string, fallback = ''): string {
+  const trimmed = value.trim()
+  if (!trimmed)
+    return fallback
+  for (let i = 0; i < trimmed.length; i++) {
+    const code = trimmed.charCodeAt(i)
+    if (code <= 31 || code === 127)
+      return fallback
+  }
+  if (trimmed.startsWith('/')) {
+    return !trimmed.startsWith('//') && !trimmed.startsWith('/\\')
+      ? trimmed
+      : fallback
+  }
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+      ? trimmed
+      : fallback
+  }
+  catch {
+    return fallback
+  }
+}
+
+const HTML_ESCAPE_PATTERN = /[&<>"']/g
+
+const HTML_ESCAPE_MAP: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  '\'': '&#39;',
+}
+
+/**
+ * 转义纯文本中的 HTML 特殊字符，用于 ECharts 等原始 HTML tooltip 格式化器。
+ */
+export function escapeHtmlText(text: string): string {
+  return String(text ?? '').replace(HTML_ESCAPE_PATTERN, ch => HTML_ESCAPE_MAP[ch] ?? ch)
+}
+
+export interface SearchableNodeFields {
+  name?: string | null
+  region?: string | null
+  os?: string | null
+  cpu_name?: string | null
+  group?: string | null
+  tags?: string | null
+  remark?: string | null
+  public_remark?: string | null
+}
+
+/**
+ * 双壳统一的节点搜索匹配（对可空字段做安全防空，覆盖名称、地域、系统、CPU、分组、标签与备注）。
+ */
+export function isNodeMatchSearch(node: SearchableNodeFields, query: string): boolean {
+  const keyword = query.trim().toLowerCase()
+  if (!keyword)
+    return true
+  return [
+    node.name,
+    node.region,
+    node.os,
+    node.cpu_name,
+    node.group,
+    node.tags,
+    node.remark,
+    node.public_remark,
+  ].some(field => typeof field === 'string' && field.toLowerCase().includes(keyword))
 }

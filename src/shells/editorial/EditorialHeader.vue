@@ -8,6 +8,9 @@ import { useAppearanceController } from '@/composables/useAppearanceController'
 import { useMotionPreference } from '@/composables/useMotionPreference'
 import { useAppStore } from '@/stores/app'
 import { useNodesStore } from '@/stores/nodes'
+import { getInitManager } from '@/utils/init'
+
+defineOptions({ inheritAttrs: false })
 
 const router = useRouter()
 const appStore = useAppStore()
@@ -32,6 +35,44 @@ let leaveTimer: number | null = null
 
 const totalCount = computed(() => nodesStore.nodes.length)
 const onlineCount = computed(() => nodesStore.nodes.filter(node => node.online).length)
+const isRefreshing = ref(false)
+const liveStatusText = computed(() => {
+  if (!nodesStore.initialized)
+    return '同步状态中'
+  if (appStore.connectionError)
+    return '连接中断 · 点击重试'
+  if (nodesStore.wsConnectionState === 'reconnecting')
+    return `重连中 ${nodesStore.wsReconnectAttempts}/5 · ${onlineCount.value}/${totalCount.value}`
+  if (nodesStore.activeTransport === 'http')
+    return `HTTP 接管 · ${onlineCount.value}/${totalCount.value}`
+  return `${appStore.brandStatusLabel} · ${onlineCount.value}/${totalCount.value}`
+})
+const liveStatusTone = computed(() => {
+  if (appStore.connectionError)
+    return 'is-error'
+  if (nodesStore.wsConnectionState === 'reconnecting' || nodesStore.activeTransport === 'http')
+    return 'is-warn'
+  return ''
+})
+async function handleLiveStatusClick() {
+  if (isRefreshing.value)
+    return
+  const manager = getInitManager()
+  if (!manager)
+    return
+  isRefreshing.value = true
+  try {
+    if (nodesStore.activeTransport === 'http' && appStore.rpcTransportMode === 'websocket')
+      await manager.reconnectWebSocket()
+    else
+      await manager.refreshNow()
+  }
+  finally {
+    window.setTimeout(() => {
+      isRefreshing.value = false
+    }, 320)
+  }
+}
 const appearanceIcon = computed(() =>
   appStore.themeMode === 'system'
     ? 'icon-park-outline:dark-mode'
@@ -108,9 +149,9 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <header class="ed-header" :class="{ 'is-scrolled': isScrolled }">
+  <header v-bind="$attrs" class="ed-header" :class="{ 'is-scrolled': isScrolled }">
     <div class="ed-header-inner mx-auto max-w-[1520px]">
-      <DataTooltip content="返回观测总览" placement="bottom" content-class="whitespace-nowrap px-2 py-1 text-[11px]">
+      <DataTooltip portal content="返回观测总览" placement="bottom" touch-mode="ignore" content-class="whitespace-nowrap px-2 py-1 text-[11px]">
         <button class="ed-brand" type="button" @click="router.push('/')">
           <span class="ed-brand-mark" data-vt="brand-mark">
             <img v-if="logoVisible" :src="appStore.brandLogoUrl" alt="" @error="handleLogoError">
@@ -124,13 +165,21 @@ onUnmounted(() => {
       </DataTooltip>
 
       <div class="ed-header-right">
-        <span class="ed-status-pill" aria-label="在线节点统计">
-          <i class="ed-status-dot" :class="{ 'is-static': motionReduced || !nodesStore.initialized }" aria-hidden="true" />
-          <span>{{ nodesStore.initialized ? `${appStore.brandStatusLabel} · ${onlineCount}/${totalCount}` : '同步状态中' }}</span>
-        </span>
+        <DataTooltip class="ed-status-pill-wrap" portal :content="nodesStore.activeTransport === 'http' && appStore.rpcTransportMode === 'websocket' ? '点击重试 WebSocket 并刷新' : '点击立即刷新节点状态'" placement="bottom" touch-mode="ignore" content-class="whitespace-nowrap px-2 py-1 text-[11px]">
+          <button
+            type="button"
+            class="ed-status-pill"
+            :class="[liveStatusTone, { 'is-refreshing': isRefreshing }]"
+            :aria-label="`在线节点与链路状态：${liveStatusText}，点击刷新`"
+            @click="handleLiveStatusClick"
+          >
+            <i class="ed-status-dot" :class="{ 'is-static': motionReduced || !nodesStore.initialized }" aria-hidden="true" />
+            <span>{{ liveStatusText }}</span>
+          </button>
+        </DataTooltip>
 
         <nav class="ed-header-nav" aria-label="界面与管理">
-          <DataTooltip content="外观与界面风格" placement="bottom" content-class="whitespace-nowrap px-2 py-1 text-[11px]">
+          <DataTooltip portal content="外观与界面风格" placement="bottom" touch-mode="ignore" content-class="whitespace-nowrap px-2 py-1 text-[11px]">
             <button
               type="button"
               class="ed-icon-btn"
@@ -141,7 +190,7 @@ onUnmounted(() => {
               aria-controls="lnl-appearance-panel"
               @click="handleToggleAppearance"
             >
-              <Transition name="ed-action-icon" mode="out-in" :css="!motionReduced">
+              <Transition :name="motionReduced ? undefined : 'ed-action-icon'" :mode="motionReduced ? undefined : 'out-in'">
                 <Icon :key="appearanceIcon" :icon="appearanceIcon" :width="17" :height="17" />
               </Transition>
               <span class="hidden sm:inline">外观</span>
@@ -150,8 +199,10 @@ onUnmounted(() => {
 
           <DataTooltip
             v-if="appStore.isLoggedIn || !appStore.hideAdminEntryWhenLoggedOut"
+            portal
             content="管理后台"
             placement="bottom"
+            touch-mode="ignore"
             content-class="whitespace-nowrap px-2 py-1 text-[11px]"
           >
             <button
@@ -204,7 +255,7 @@ onUnmounted(() => {
 <style scoped>
 .ed-header {
   position: sticky;
-  z-index: 40;
+  z-index: var(--lnl-z-header, 40);
   top: 0;
   padding-top: var(--lnl-safe-top, env(safe-area-inset-top, 0px));
   border-bottom: 1px solid transparent;
@@ -255,6 +306,19 @@ onUnmounted(() => {
   color: var(--ed-ink);
   text-align: left;
   cursor: pointer;
+  transition:
+    opacity 150ms ease,
+    transform 140ms var(--ed-ease-reveal);
+}
+
+.ed-brand:active {
+  transform: scale(0.985);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ed-brand:hover {
+    opacity: 0.86;
+  }
 }
 
 .ed-brand-mark {
@@ -319,9 +383,51 @@ onUnmounted(() => {
   color: var(--ed-muted);
   font: 500 12px/1.2 var(--font-sans);
   font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    color 160ms var(--lnl-ease-out),
+    border-color 160ms var(--lnl-ease-out),
+    background-color 160ms var(--lnl-ease-out),
+    transform 120ms var(--lnl-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ed-status-pill:hover {
+    border-color: color-mix(in srgb, var(--ed-accent) 42%, var(--ed-line-strong));
+    color: var(--ed-ink);
+  }
+}
+
+.ed-status-pill:active {
+  transform: scale(0.96);
+}
+
+.ed-status-pill:focus-visible {
+  outline: 2px solid var(--ed-accent);
+  outline-offset: 2px;
+}
+
+.ed-status-pill.is-warn .ed-status-dot {
+  background: #d97706;
+}
+
+.ed-status-pill.is-error .ed-status-dot {
+  background: #dc2626;
+  animation: none;
+}
+
+.ed-status-pill.is-refreshing .ed-status-dot {
+  animation: ed-dot-breathe 0.45s ease-in-out infinite;
+}
+
+.ed-status-pill-wrap {
+  display: none;
 }
 
 @media (min-width: 720px) {
+  .ed-status-pill-wrap {
+    display: inline-flex;
+  }
   .ed-status-pill {
     display: inline-flex;
   }
@@ -405,8 +511,13 @@ onUnmounted(() => {
 
 @media (hover: hover) and (pointer: fine) {
   .ed-icon-btn:hover {
-    border-color: var(--ed-line-strong);
-    background: var(--ed-surface-soft);
+    border-color: color-mix(in srgb, var(--ed-accent) 48%, var(--ed-line-strong));
+    background: color-mix(in srgb, var(--ed-accent-tint) 65%, var(--ed-surface-raised));
+    color: var(--ed-accent-deep);
+  }
+
+  :global(.dark) .ed-icon-btn:hover {
+    color: var(--ed-accent);
   }
 
   .ed-icon-btn[data-action='toggleAppearance']:hover :deep(svg) {
@@ -644,6 +755,7 @@ onUnmounted(() => {
 
 @media (prefers-reduced-motion: reduce) {
   .ed-header,
+  .ed-brand,
   .ed-icon-btn,
   .ed-icon-btn :deep(svg),
   .ed-action-icon-enter-active,
@@ -651,6 +763,7 @@ onUnmounted(() => {
     transition: none;
   }
 
+  .ed-brand:active,
   .ed-icon-btn:active,
   .ed-icon-btn:hover :deep(svg),
   .ed-icon-btn[data-action='jumpToSetting'].is-leaving :deep(svg) {
@@ -668,5 +781,25 @@ onUnmounted(() => {
     transform: none;
     animation: none;
   }
+}
+
+:global(html.is-motion-reduced) .ed-header,
+:global(html.is-motion-reduced) .ed-brand,
+:global(html.is-motion-reduced) .ed-icon-btn,
+:global(html.is-motion-reduced) .ed-icon-btn :deep(svg),
+:global(html.is-motion-reduced) .ed-action-icon-enter-active,
+:global(html.is-motion-reduced) .ed-action-icon-leave-active {
+  transition: none;
+}
+
+:global(html.is-motion-reduced) .ed-brand:active,
+:global(html.is-motion-reduced) .ed-icon-btn:active,
+:global(html.is-motion-reduced) .ed-icon-btn:hover :deep(svg),
+:global(html.is-motion-reduced) .ed-icon-btn[data-action='jumpToSetting'].is-leaving :deep(svg) {
+  transform: none;
+}
+
+:global(html.is-motion-reduced) .ed-status-dot {
+  animation: none;
 }
 </style>

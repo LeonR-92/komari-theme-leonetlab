@@ -13,10 +13,16 @@ import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useBackgroundSurface } from '@/composables/useBackgroundSurface'
 import { useMotionPreference } from '@/composables/useMotionPreference'
-import { EDITORIAL_ACCENT_COLORS, useAppStore } from '@/stores/app'
+import { EDITORIAL_ACCENT_COLORS, EDITORIAL_THEME_COLORS, useAppStore } from '@/stores/app'
 import { useNodesStore } from '@/stores/nodes'
-import { isMetricCapabilityUnavailable } from '@/utils/metricCompatibility'
-import { normalizePingLossPercent, resolvePingMergeToleranceMs, resolvePingTimelineCadenceMs } from '@/utils/pingMetrics'
+import { isMetricCapabilityUnavailable, sharedPingMetricCapabilityCache } from '@/utils/metricCapabilities'
+import { isMobileLike } from '@/utils/mobilePerf'
+import {
+  normalizePingLossPercent,
+  pingTaskWeightCacheState,
+  resolvePingMergeToleranceMs,
+  resolvePingTimelineCadenceMs,
+} from '@/utils/pingMetrics'
 import {
   bridgeShortDisplayGaps,
   cutPeakValues,
@@ -42,7 +48,7 @@ const isBackendClockLive = computed(() => {
     return Number.isFinite(t) && Math.abs(now - t) <= 10 * 60_000
   })
 })
-const { pickSurfaceClass } = useBackgroundSurface()
+const { hasCustomBackground, pickSurfaceClass } = useBackgroundSurface()
 const { motionReduced } = useMotionPreference()
 const isDark = computed(() => appStore.isDark)
 const motionEnabled = computed(() => !motionReduced.value)
@@ -59,15 +65,17 @@ const rpc = getSharedRpc()
 // 图表主题相关颜色
 const chartThemeColors = computed(() => {
   if (appStore.isEditorial) {
+    const mode = isDark.value ? 'dark' : 'light'
+    const edPaper = EDITORIAL_THEME_COLORS[appStore.editorialAccent]?.[mode] ?? EDITORIAL_THEME_COLORS.terracotta[mode]
     return {
-      text: isDark.value ? '#f4f2ec' : '#141413',
-      textSecondary: isDark.value ? '#a6a39b' : '#5e5b54',
-      textTertiary: isDark.value ? '#78756d' : '#8c887f',
-      borderColor: isDark.value ? 'rgba(244, 242, 236, 0.14)' : 'rgba(20, 20, 19, 0.1)',
-      splitLineColor: isDark.value ? 'rgba(244, 242, 236, 0.08)' : 'rgba(20, 20, 19, 0.07)',
-      tooltipBg: isDark.value ? 'rgba(28, 27, 25, 0.96)' : 'rgba(250, 249, 245, 0.96)',
+      text: isDark.value ? '#f5f1ea' : '#141413',
+      textSecondary: isDark.value ? '#aba498' : '#5c5952',
+      textTertiary: isDark.value ? '#827b70' : '#827e74',
+      borderColor: isDark.value ? 'rgba(245, 241, 234, 0.14)' : 'rgba(20, 20, 19, 0.1)',
+      splitLineColor: isDark.value ? 'rgba(245, 241, 234, 0.08)' : 'rgba(20, 20, 19, 0.07)',
+      tooltipBg: edPaper,
       tooltipShadow: isDark.value ? 'rgba(0, 0, 0, 0.45)' : 'rgba(20, 20, 19, 0.09)',
-      crosshairColor: isDark.value ? 'rgba(244, 242, 236, 0.18)' : 'rgba(20, 20, 19, 0.12)',
+      crosshairColor: isDark.value ? 'rgba(245, 241, 234, 0.18)' : 'rgba(20, 20, 19, 0.12)',
     }
   }
   return {
@@ -98,20 +106,24 @@ const chartColors = computed(() => {
   if (!appStore.isEditorial)
     return OBSERVATORY_PING_COLORS
   const mode = isDark.value ? 'dark' : 'light'
-  const lead = EDITORIAL_ACCENT_COLORS[appStore.editorialAccent][mode].primary
+  const lead = (EDITORIAL_ACCENT_COLORS[appStore.editorialAccent]?.[mode] ?? EDITORIAL_ACCENT_COLORS.terracotta[mode]).primary
   return mode === 'dark'
     ? [lead, '#84a881', '#7aa5d4', '#d4a35d', '#c97b93', '#7ca886', '#b8946e', '#94a3b8']
     : [lead, '#6e8b6b', '#5c86b4', '#b88644', '#b35b77', '#587d63', '#8c694a', '#64748b']
 })
 
-// 从 publicSettings 获取记录保留时间（优先旧字段以严格尊重 0 禁用边界，缺失时回退新版 metric_retention_days）
+// 从 publicSettings 获取记录保留时间（旧版 > 0 优先；Komari 1.6+/1.7+ 置 0 后迁移至 metric_retention_days 时自动回退）
 const maxPingRecordPreserveTime = computed(() => {
   const legacy = appStore.publicSettings?.ping_record_preserve_time
-  if (typeof legacy === 'number' && Number.isFinite(legacy))
-    return Math.max(0, legacy)
   const unifiedDays = appStore.publicSettings?.metric_retention_days
-  if (typeof unifiedDays === 'number' && Number.isFinite(unifiedDays))
-    return Math.max(0, Math.round(unifiedDays * 24))
+  const legacyHours = typeof legacy === 'number' && Number.isFinite(legacy) ? Math.max(0, legacy) : null
+  const unifiedHours = typeof unifiedDays === 'number' && Number.isFinite(unifiedDays) ? Math.max(0, Math.round(unifiedDays * 24)) : null
+  if (legacyHours !== null && legacyHours > 0)
+    return legacyHours
+  if (unifiedHours !== null && unifiedHours > 0)
+    return unifiedHours
+  if (legacyHours === 0 || unifiedHours === 0)
+    return 0
   return 168
 })
 const pingHistoryEnabled = computed(() => maxPingRecordPreserveTime.value > 0)
@@ -233,6 +245,7 @@ interface MetricQueryResponse {
 
 interface PingMetricTaskStats {
   task_id: string
+  weight?: number
   name?: string
   type?: string
   interval?: number
@@ -283,12 +296,11 @@ const refreshError = ref(false)
 const lastUpdatedAt = ref<number | null>(null)
 const metricIntervalSeconds = ref<number | null>(null)
 let fetchRequestId = 0
-let metricRpcSupported: boolean | null = null
-let metricRpcRetryAt = 0
+const metricCapabilityScopeKey = typeof window !== 'undefined' ? window.location.origin : 'default'
 let refreshTimer: ReturnType<typeof window.setInterval> | null = null
 const PING_DIALOG_REFRESH_INTERVAL_MS = 15_000
-let pingTaskWeightCache = new Map<number, number>()
-let pingTaskWeightCacheExpiresAt = 0
+const PING_TASK_WEIGHT_CACHE_TTL_MS = 5 * 60_000
+const PING_TASK_WEIGHT_RETRY_TTL_MS = 30_000
 
 watch(pingHistoryEnabled, (enabled) => {
   if (enabled)
@@ -429,6 +441,8 @@ async function fetchMetricRecords(uuid: string, hours: number): Promise<PingChar
 
   const records: PingRecord[] = []
   const lossPoints: PingLossPoint[] = []
+  const explicitLossKeys = new Set<string>()
+  const negativeLatencyPoints: Array<{ task_id: number, time: string }> = []
   const metricSeries = Array.isArray(metricResult?.series) ? metricResult.series : []
   for (const series of metricSeries) {
     const points = Array.isArray(series?.points) ? series.points : []
@@ -444,47 +458,72 @@ async function fetchMetricRecords(uuid: string, hours: number): Promise<PingChar
 
       if (series.metric_key === 'ping.loss') {
         if (point.value > 0) {
+          explicitLossKeys.add(`${taskId}|${point.time}`)
           lossPoints.push({ task_id: taskId, time: point.time, loss: point.value })
         }
         continue
       }
 
-      if (point.value >= 0) {
-        records.push({
-          client: uuid,
-          task_id: taskId,
-          time: point.time,
-          value: point.value,
-        })
-      }
+      // 保留负值丢包哨兵（-1），在 mergedData 中显式生成 null 断线槽；若 ping.loss 未覆盖该时间戳则补写丢包点。
+      records.push({
+        client: uuid,
+        task_id: taskId,
+        time: point.time,
+        value: point.value,
+      })
+      if (point.value < 0)
+        negativeLatencyPoints.push({ task_id: taskId, time: point.time })
     }
   }
 
-  const metricStats = Array.isArray(statsResult?.stats) ? statsResult.stats : []
-  const metricTasks = metricStats.filter(task => task && typeof task === 'object').map(task => normalizeTaskStatistics({
-    id: Number(task.task_id),
-    weight: taskWeights.get(Number(task.task_id)),
-    name: task.name || `Ping ${task.task_id}`,
-    interval: task.interval ?? 60,
-    loss: task.loss,
-    lossApproximate: task.loss_approximate === true,
-    p99: task.p99,
-    p50: task.p50,
-    p99_p50_ratio: task.p99_p50_ratio,
-    stddev: task.stddev,
-    min: task.min,
-    max: task.max,
-    avg: task.avg,
-    latest: task.latest,
-    total: task.total,
-    type: task.type,
-  })).filter(task => Number.isInteger(task.id)).sort(compareTasks)
+  for (const neg of negativeLatencyPoints) {
+    if (!explicitLossKeys.has(`${neg.task_id}|${neg.time}`))
+      lossPoints.push({ task_id: neg.task_id, time: neg.time, loss: 1 })
+  }
 
   const serverSeriesInterval = metricSeries.find(s => typeof s?.interval_seconds === 'number' && Number.isFinite(s.interval_seconds) && s.interval_seconds > 0)?.interval_seconds
   const rawServerInterval = statsResult?.interval_seconds ?? metricResult?.interval_seconds ?? serverSeriesInterval
   const intervalSeconds = typeof rawServerInterval === 'number' && Number.isFinite(rawServerInterval) && rawServerInterval > 0
     ? rawServerInterval
     : null
+
+  const metricStats = Array.isArray(statsResult?.stats) ? statsResult.stats : []
+  // Komari 1.3.2 返回 0..1 丢包比例且不含 interval_seconds；1.4.2+ 统一返回 0..100 百分数。
+  const hasExplicitServerInterval = typeof statsResult?.interval_seconds === 'number'
+    || typeof metricResult?.interval_seconds === 'number'
+    || typeof serverSeriesInterval === 'number'
+  const hasPercentScaleLoss = metricStats.some(task => typeof task?.loss === 'number' && Number.isFinite(task.loss) && task.loss > 1)
+  const normalizeStatLoss = (rawLoss: unknown): number | undefined => {
+    const valid = validStatistic(rawLoss)
+    if (valid === undefined)
+      return undefined
+    if (!hasExplicitServerInterval && !hasPercentScaleLoss && valid > 0 && valid <= 1)
+      return valid * 100
+    return valid
+  }
+
+  const metricTasks = metricStats.filter(task => task && typeof task === 'object').map((task) => {
+    const taskId = Number(task.task_id)
+    const inlineWeight = typeof task.weight === 'number' && Number.isFinite(task.weight) ? task.weight : undefined
+    return normalizeTaskStatistics({
+      id: taskId,
+      weight: inlineWeight ?? taskWeights.get(taskId),
+      name: task.name || `Ping ${task.task_id}`,
+      interval: task.interval ?? 60,
+      loss: normalizeStatLoss(task.loss),
+      lossApproximate: task.loss_approximate === true,
+      p99: task.p99,
+      p50: task.p50,
+      p99_p50_ratio: task.p99_p50_ratio,
+      stddev: task.stddev,
+      min: task.min,
+      max: task.max,
+      avg: task.avg,
+      latest: task.latest,
+      total: task.total,
+      type: task.type,
+    })
+  }).filter(task => Number.isInteger(task.id)).sort(compareTasks)
 
   return { records, lossPoints, tasks: metricTasks, intervalSeconds }
 }
@@ -522,24 +561,35 @@ function compareTasks(a: TaskInfo, b: TaskInfo): number {
 }
 
 async function fetchPublicPingTaskWeights(): Promise<Map<number, number>> {
-  if (Date.now() < pingTaskWeightCacheExpiresAt)
-    return new Map(pingTaskWeightCache)
+  if (Date.now() < pingTaskWeightCacheState.expiresAt)
+    return new Map(pingTaskWeightCacheState.map)
+  if (pingTaskWeightCacheState.inFlight)
+    return new Map(await pingTaskWeightCacheState.inFlight)
 
-  try {
-    const publicTasks = await rpc.getClient().call<PublicPingTask[]>('public:getPublicPingTasks')
-    const taskList = Array.isArray(publicTasks) ? publicTasks : []
-    pingTaskWeightCache = new Map(taskList
-      .filter(task => Number.isInteger(task.id) && Number.isFinite(task.weight))
-      .map(task => [task.id, task.weight!] as const))
-    pingTaskWeightCacheExpiresAt = Date.now() + 5 * 60_000
-    return new Map(pingTaskWeightCache)
-  }
-  catch {
-    // 1.2.5-compatible servers may omit this public method or the weight field.
-    pingTaskWeightCache = new Map()
-    pingTaskWeightCacheExpiresAt = Date.now() + 5 * 60_000
-    return new Map()
-  }
+  const request = (async () => {
+    try {
+      const publicTasks = await rpc.getClient().call<PublicPingTask[]>('public:getPublicPingTasks')
+      const taskList = Array.isArray(publicTasks) ? publicTasks : []
+      pingTaskWeightCacheState.map = new Map(taskList
+        .filter(task => Number.isInteger(task.id) && Number.isFinite(task.weight))
+        .map(task => [task.id, task.weight!] as const))
+      pingTaskWeightCacheState.expiresAt = Date.now() + PING_TASK_WEIGHT_CACHE_TTL_MS
+      return pingTaskWeightCacheState.map
+    }
+    catch (err) {
+      // 1.2.5-compatible servers may omit this public method; transient failures retry after 30s.
+      pingTaskWeightCacheState.map = new Map()
+      const ttl = isMethodNotFoundError(err) ? PING_TASK_WEIGHT_CACHE_TTL_MS : PING_TASK_WEIGHT_RETRY_TTL_MS
+      pingTaskWeightCacheState.expiresAt = Date.now() + ttl
+      return pingTaskWeightCacheState.map
+    }
+    finally {
+      pingTaskWeightCacheState.inFlight = null
+    }
+  })()
+
+  pingTaskWeightCacheState.inFlight = request
+  return new Map(await request)
 }
 
 async function fetchRecords(options: { background?: boolean } = {}) {
@@ -562,27 +612,29 @@ async function fetchRecords(options: { background?: boolean } = {}) {
 
   try {
     let result: PingChartData
-    if (metricRpcSupported === false && Date.now() < metricRpcRetryAt) {
+    const cachedCapability = sharedPingMetricCapabilityCache.get(metricCapabilityScopeKey)
+    if (cachedCapability && cachedCapability.supported === false && Date.now() < cachedCapability.retryAt) {
       result = await fetchLegacyRecords(uuid, hours)
     }
     else {
       try {
         result = await fetchMetricRecords(uuid, hours)
-        metricRpcSupported = true
-        metricRpcRetryAt = 0
+        if (requestId !== fetchRequestId)
+          return
+        sharedPingMetricCapabilityCache.set(metricCapabilityScopeKey, { supported: true, retryAt: 0 })
       }
       catch (err) {
+        if (requestId !== fetchRequestId)
+          return
         if (!canFallbackToLegacyRecords(err))
           throw err
 
-        metricRpcSupported = false
-        // A migrating/restarting 1.3.x metric store can become available while
-        // the dialog remains open. Retry that transient state without forcing
-        // the visitor to close and reopen the chart; unsupported old methods
-        // remain on the legacy path for this component lifetime.
-        metricRpcRetryAt = err instanceof RpcError && err.code === -32603
-          ? Date.now() + 60_000
-          : Number.POSITIVE_INFINITY
+        sharedPingMetricCapabilityCache.set(metricCapabilityScopeKey, {
+          supported: false,
+          retryAt: err instanceof RpcError && err.code === -32603
+            ? Date.now() + 60_000
+            : Number.POSITIVE_INFINITY,
+        })
         result = await fetchLegacyRecords(uuid, hours)
       }
     }
@@ -687,14 +739,27 @@ const mergedData = computed(() => {
       else
         hi = mid
     }
-    const anchor = (lo < anchors.length && Math.abs(anchors[lo]! - ts) <= toleranceMs)
-      ? anchors[lo]!
-      : null
+    let anchor: number | null = null
+    let bestDistance = Number.POSITIVE_INFINITY
+    for (let idx = lo; idx < anchors.length && anchors[idx]! <= ts + toleranceMs; idx++) {
+      const candidate = anchors[idx]!
+      const candidateGroup = grouped.get(candidate)
+      if (!candidateGroup || (loss.task_id in candidateGroup && candidateGroup[loss.task_id] !== null))
+        continue
+      const distance = Math.abs(candidate - ts)
+      if (distance < bestDistance) {
+        bestDistance = distance
+        anchor = candidate
+      }
+    }
     const useTs = anchor ?? ts
     if (!grouped.has(useTs)) {
       grouped.set(useTs, { time: new Date(useTs).toISOString() })
-      if (anchor === null)
+      if (anchor === null) {
+        while (lo < anchors.length && anchors[lo]! < useTs)
+          lo += 1
         anchors.splice(lo, 0, useTs)
+      }
     }
     const group = grouped.get(useTs)!
     if (!(loss.task_id in group))
@@ -836,6 +901,9 @@ const selectedTaskIdSet = computed(() => new Set(selectedTaskIds.value))
 const selectedTasks = computed(() => {
   return tasks.value.filter(task => selectedTaskIdSet.value.has(task.id))
 })
+const isAllTasksSelected = computed(() =>
+  tasks.value.length > 0 && selectedTaskIds.value.length === tasks.value.length,
+)
 
 function findNearestTimeIndex(sortedTimes: number[], target: number, tolerance: number): number {
   let low = 0
@@ -918,6 +986,12 @@ function hideAllTasks() {
   requestedTaskIds.value = []
 }
 
+function restoreSeriesVisibility() {
+  interactiveChartUpdate.value = true
+  showDelay.value = true
+  showLoss.value = true
+}
+
 function handleLegendSelection(event: { selected: Record<string, boolean> }) {
   interactiveChartUpdate.value = true
   const availableIds = new Set(tasks.value.map(task => task.id))
@@ -942,7 +1016,7 @@ const baseTooltipConfig = computed(() => ({
     fontSize: 12,
     lineHeight: 20,
   },
-  extraCssText: `backdrop-filter: blur(5px);z-index:9;box-shadow:0 0 0 1px ${chartThemeColors.value.tooltipShadow}, 0 0 16px ${chartThemeColors.value.tooltipShadow}`,
+  extraCssText: `${hasCustomBackground.value ? 'backdrop-filter: blur(5px);' : ''}z-index:9;box-shadow:0 0 0 1px ${chartThemeColors.value.tooltipShadow}, 0 0 16px ${chartThemeColors.value.tooltipShadow}`,
   axisPointer: {
     type: 'cross' as const,
     crossStyle: {
@@ -966,10 +1040,13 @@ const pingChartOption = computed(() => {
   const showSingleArea = showDelay.value && selectedTasks.value.length <= 2
 
   // 构建延迟折线 series，确保颜色与探针卡片一致
+  const cadenceMs = Math.max(1, effectiveCadenceMs.value)
   const lineSeries: Array<Record<string, unknown>> = taskList.map((task) => {
     const color = getTaskColor(task.id)
     const rawValues = data.map(d => d[task.id] as number | null ?? null)
-    const displayValues = bridgeShortDisplayGaps(rawValues, 2)
+    const taskIntervalMs = Number.isFinite(task.interval) && task.interval > 0 ? task.interval * 1000 : cadenceMs
+    const maxBridgeSlots = Math.min(6, Math.max(2, Math.ceil(taskIntervalMs / cadenceMs)))
+    const displayValues = bridgeShortDisplayGaps(rawValues, maxBridgeSlots)
     return {
       id: `ping-task-${task.id}`,
       // ECharts legends also key by name; IDs keep equal display names independent.
@@ -1179,6 +1256,15 @@ const pingChartOption = computed(() => {
         splitLine: { show: false },
       },
     ],
+    dataZoom: isMobileLike
+      ? []
+      : [{
+          type: 'inside' as const,
+          filterMode: 'none' as const,
+          zoomOnMouseWheel: 'shift' as const,
+          moveOnMouseWheel: false,
+          moveOnMouseMove: true,
+        }],
     series,
   }
 })
@@ -1191,6 +1277,11 @@ watch(selectedView, () => {
 }, { immediate: true })
 
 watch(() => props.uuid, () => {
+  fetchRequestId += 1
+  metricIntervalSeconds.value = null
+  refreshError.value = false
+  lastUpdatedAt.value = null
+  error.value = null
   remoteData.value = []
   remoteLossData.value = []
   tasks.value = []
@@ -1233,6 +1324,7 @@ function handleVisibilityChange() {
 onMounted(() => {
   refreshTimer = window.setInterval(refreshWhenVisible, PING_DIALOG_REFRESH_INTERVAL_MS)
   document.addEventListener('visibilitychange', handleVisibilityChange)
+  window.addEventListener('online', refreshWhenVisible)
 })
 
 onActivated(() => {
@@ -1261,6 +1353,7 @@ onUnmounted(() => {
   if (refreshTimer !== null)
     window.clearInterval(refreshTimer)
   document.removeEventListener('visibilitychange', handleVisibilityChange)
+  window.removeEventListener('online', refreshWhenVisible)
 })
 </script>
 
@@ -1270,7 +1363,7 @@ onUnmounted(() => {
       <div class="lnl-ping-window">
         <span>OBSERVATION WINDOW</span>
         <Tabs v-if="pingHistoryEnabled" v-model="selectedView" class="w-full items-center">
-          <div class="min-w-0 flex-1 overflow-x-auto pointer-events-auto">
+          <div class="min-w-0 flex-1 overflow-x-auto py-1 -my-1 px-1 -mx-1 pointer-events-auto">
             <TabsList class="lnl-ping-window-tabs w-max h-9.5 gap-1 p-1 rounded-xl bg-transparent">
               <TabsTrigger
                 v-for="view in availableViews" :key="view.label" :value="view.label"
@@ -1284,20 +1377,29 @@ onUnmounted(() => {
       </div>
       <div v-if="pingHistoryEnabled" class="lnl-ping-selection">
         <span>PROBES {{ selectedTaskIds.length }} / {{ tasks.length }}</span>
-        <Button
-          variant="ghost" size="xs" class="lnl-ping-select-action h-7 rounded-lg"
-          :class="{ 'is-active': selectedTaskIds.length === tasks.length }"
-          @click="showAllTasks"
+        <div
+          class="lnl-ping-select-seg"
+          :class="{ 'is-indeterminate': tasks.length === 0 || (!isAllTasksSelected && selectedTaskIds.length > 0) }"
+          :style="{ '--ping-seg-index': selectedTaskIds.length === 0 ? 1 : 0 }"
         >
-          全选
-        </Button>
-        <Button
-          variant="ghost" size="xs" class="lnl-ping-select-action h-7 rounded-lg"
-          :class="{ 'is-active': !selectedTaskIds.length }"
-          @click="hideAllTasks"
-        >
-          清空
-        </Button>
+          <span class="lnl-ping-select-thumb" aria-hidden="true" />
+          <Button
+            variant="ghost" size="xs" class="lnl-ping-select-action h-7 rounded-lg hover:bg-transparent"
+            :class="{ 'is-active': isAllTasksSelected }"
+            :aria-pressed="isAllTasksSelected"
+            @click="showAllTasks"
+          >
+            全选
+          </Button>
+          <Button
+            variant="ghost" size="xs" class="lnl-ping-select-action h-7 rounded-lg hover:bg-transparent"
+            :class="{ 'is-active': tasks.length > 0 && !selectedTaskIds.length }"
+            :aria-pressed="tasks.length > 0 && !selectedTaskIds.length"
+            @click="hideAllTasks"
+          >
+            清空
+          </Button>
+        </div>
       </div>
     </div>
 
@@ -1327,7 +1429,13 @@ onUnmounted(() => {
                   </Button>
                 </PopoverTrigger>
                 <PopoverPortal>
-                  <PopoverContent class="z-[160]" align="end" :side-offset="8" :collision-padding="8">
+                  <PopoverContent
+                    class="z-[var(--lnl-z-dropdown)] lnl-ping-popover-content"
+                    :class="motionEnabled && 'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 duration-150'"
+                    align="end"
+                    :side-offset="8"
+                    :collision-padding="8"
+                  >
                     <div class="lnl-ping-probe-details">
                       <header>
                         <strong>探测线路统计</strong>
@@ -1409,13 +1517,16 @@ onUnmounted(() => {
                 >
                   <i /> {{ refreshError ? '连接重试' : backgroundRefreshing ? '实时同步' : '实时' }}
                 </span>
-                <Button variant="ghost" size="xs" class="lnl-ping-chart-action h-7 rounded-lg" :class="{ 'is-active': showDelay }" @click="showDelay = !showDelay">
+                <Button variant="ghost" size="xs" class="lnl-ping-chart-action h-7 rounded-lg gap-1.5" :class="{ 'is-active': showDelay }" :aria-pressed="showDelay" @click="showDelay = !showDelay">
+                  <i class="lnl-mini-switch" aria-hidden="true" />
                   延迟
                 </Button>
-                <Button variant="ghost" size="xs" class="lnl-ping-chart-action h-7 rounded-lg" :class="{ 'is-active': showLoss }" @click="showLoss = !showLoss">
+                <Button variant="ghost" size="xs" class="lnl-ping-chart-action h-7 rounded-lg gap-1.5" :class="{ 'is-active': showLoss }" :aria-pressed="showLoss" @click="showLoss = !showLoss">
+                  <i class="lnl-mini-switch" aria-hidden="true" />
                   丢包
                 </Button>
-                <Button variant="ghost" size="xs" class="lnl-ping-chart-action h-7 rounded-lg" :class="{ 'is-active': cutPeak }" @click="cutPeak = !cutPeak">
+                <Button variant="ghost" size="xs" class="lnl-ping-chart-action h-7 rounded-lg gap-1.5" :class="{ 'is-active': cutPeak }" :aria-pressed="cutPeak" @click="cutPeak = !cutPeak">
+                  <i class="lnl-mini-switch" aria-hidden="true" />
                   平滑
                 </Button>
                 <DataTooltip portal placement="bottom" :width="272" :content-class="pickSurfaceClass('text-[11px] leading-relaxed', 'text-[11px] leading-relaxed backdrop-blur-xl')">
@@ -1430,7 +1541,29 @@ onUnmounted(() => {
             </div>
             <div class="lnl-ping-chart">
               <Empty
-                v-if="!loading && !error && selectedTasks.length > 0 && timelineData.length === 0"
+                v-if="!loading && !error && tasks.length > 0 && selectedTasks.length === 0"
+                description="已取消勾选所有探测线路"
+                class="h-full"
+              >
+                <template #extra>
+                  <Button variant="outline" size="xs" class="mt-2 rounded-lg" @click="showAllTasks">
+                    显示全部线路
+                  </Button>
+                </template>
+              </Empty>
+              <Empty
+                v-else-if="!loading && !error && !showDelay && !showLoss"
+                description="延迟曲线与丢包柱均已隐藏"
+                class="h-full"
+              >
+                <template #extra>
+                  <Button variant="outline" size="xs" class="mt-2 rounded-lg" @click="restoreSeriesVisibility">
+                    恢复延迟与丢包显示
+                  </Button>
+                </template>
+              </Empty>
+              <Empty
+                v-else-if="!loading && !error && selectedTasks.length > 0 && timelineData.length === 0"
                 description="当前时间窗口暂无延迟样本"
                 class="h-full"
               />
@@ -1472,22 +1605,23 @@ onUnmounted(() => {
   z-index: 1;
 }
 .lnl-ping-panel.is-motion-enabled .lnl-ping-toolbar {
-  animation: ping-section-in 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ping-section-in 360ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 .lnl-ping-panel.is-motion-enabled .lnl-ping-probes-head {
-  animation: ping-section-in 420ms 70ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ping-section-in 420ms 70ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 .lnl-ping-panel.is-motion-enabled .lnl-ping-probe {
-  animation: ping-section-in 440ms calc(100ms + var(--lnl-probe-index, 0) * 55ms) cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ping-section-in 440ms calc(100ms + var(--lnl-probe-index, 0) * 55ms) cubic-bezier(0.22, 1, 0.36, 1)
+    backwards;
 }
 .lnl-ping-panel.is-motion-enabled .lnl-ping-probe-skeleton-card {
   animation: ping-skeleton-pulse 1.4s ease-in-out infinite alternate;
 }
 .lnl-ping-panel.is-motion-enabled .lnl-ping-plot-head {
-  animation: ping-section-in 440ms 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ping-section-in 440ms 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 .lnl-ping-panel.is-motion-enabled .lnl-ping-chart {
-  animation: ping-chart-in 560ms 230ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: ping-chart-in 560ms 230ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 @keyframes ping-section-in {
   from {
@@ -1553,6 +1687,36 @@ onUnmounted(() => {
   margin-right: 4px;
   color: var(--muted-foreground);
 }
+.lnl-ping-select-seg {
+  position: relative;
+  isolation: isolate;
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(48px, 1fr));
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--lnl-line);
+  border-radius: 10px;
+  background: var(--lnl-surface-inner);
+}
+.lnl-ping-select-thumb {
+  position: absolute;
+  z-index: 0;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc((100% - 6px) / 2);
+  border: 1px solid color-mix(in srgb, var(--lnl-green) 38%, var(--lnl-line));
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--lnl-green) 11%, var(--lnl-surface-raised));
+  transform: translate3d(calc(var(--ping-seg-index, 0) * (100% + 2px)), 0, 0);
+  transition:
+    transform 260ms var(--lnl-ease-spring, cubic-bezier(0.34, 1.32, 0.64, 1)),
+    opacity 160ms var(--lnl-ease-out);
+  pointer-events: none;
+}
+.lnl-ping-select-seg.is-indeterminate .lnl-ping-select-thumb {
+  opacity: 0;
+}
 .lnl-ping-select-action,
 .lnl-ping-chart-action {
   transition:
@@ -1566,16 +1730,56 @@ onUnmounted(() => {
   transform: scale(0.96);
 }
 .lnl-ping-select-action {
-  border: 1px solid color-mix(in srgb, var(--lnl-green) 18%, var(--lnl-line));
+  position: relative;
+  z-index: 1;
+  border: 0;
+  background: transparent;
 }
 .lnl-ping-select-action.is-active {
   color: var(--lnl-green);
-  border-color: color-mix(in srgb, var(--lnl-green) 38%, var(--lnl-line));
-  background: color-mix(in srgb, var(--lnl-green) 7%, transparent);
+}
+.lnl-ping-chart-action {
+  border: 1px solid var(--lnl-line);
 }
 .lnl-ping-chart-action.is-active {
   color: var(--lnl-green);
+  border-color: color-mix(in srgb, var(--lnl-green) 32%, var(--lnl-line));
   background: color-mix(in srgb, var(--lnl-green) 7%, transparent);
+}
+.lnl-mini-switch {
+  position: relative;
+  display: inline-block;
+  width: 22px;
+  height: 12px;
+  flex: none;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--muted-foreground) 32%, transparent);
+  background: color-mix(in srgb, var(--muted-foreground) 14%, transparent);
+  transition:
+    background-color 200ms ease,
+    border-color 200ms ease;
+}
+.lnl-mini-switch::after {
+  content: '';
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform 220ms var(--lnl-ease-spring, cubic-bezier(0.34, 1.32, 0.64, 1)),
+    background-color 200ms var(--lnl-ease-out);
+}
+.lnl-ping-chart-action.is-active .lnl-mini-switch {
+  border-color: color-mix(in srgb, var(--lnl-green) 48%, transparent);
+  background: color-mix(in srgb, var(--lnl-green) 22%, transparent);
+}
+.lnl-ping-chart-action.is-active .lnl-mini-switch::after {
+  background: var(--lnl-green);
+  transform: translate3d(10px, 0, 0);
 }
 .lnl-ping-content {
   min-height: 390px;
@@ -1636,7 +1840,6 @@ onUnmounted(() => {
   color: var(--muted-foreground);
 }
 .lnl-ping-probe-details {
-  z-index: 160;
   width: min(320px, calc(100vw - 16px));
   max-height: min(440px, calc(100dvh - 24px), var(--reka-popper-available-height, 440px));
   overflow-y: auto;
@@ -1660,6 +1863,19 @@ onUnmounted(() => {
   border-radius: var(--lnl-radius-control);
   cursor: pointer;
   font-size: 24px;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    transform 120ms var(--lnl-ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .lnl-ping-probe-details > header button:hover {
+    background: color-mix(in srgb, var(--lnl-green) 10%, transparent);
+    color: var(--foreground);
+  }
+}
+.lnl-ping-probe-details > header button:active {
+  transform: scale(0.94);
 }
 .lnl-ping-probe-details > header button:focus-visible {
   outline: 2px solid var(--lnl-green);
@@ -1735,7 +1951,7 @@ onUnmounted(() => {
   border-color: var(--lnl-line);
   background: transparent;
 }
-.lnl-ping-probe:not(.is-disabled)::before {
+.lnl-ping-probe::before {
   position: absolute;
   top: 9px;
   bottom: 9px;
@@ -1744,8 +1960,17 @@ onUnmounted(() => {
   border-radius: 0 999px 999px 0;
   background: var(--lnl-probe-color, var(--lnl-green));
   opacity: 0.85;
+  transform: scaleY(1);
+  transform-origin: center;
+  transition:
+    transform 200ms var(--lnl-ease-out),
+    opacity 180ms var(--lnl-ease-out);
   content: '';
   pointer-events: none;
+}
+.lnl-ping-probe.is-disabled::before {
+  opacity: 0;
+  transform: scaleY(0.15);
 }
 .lnl-ping-probe-copy {
   grid-column: 1 / -1;
@@ -1853,16 +2078,23 @@ onUnmounted(() => {
   right: 0;
   left: 0;
   height: 2px;
-  background: linear-gradient(90deg, transparent, var(--lnl-green), transparent);
-  background-size: 50% 100%;
-  background-repeat: no-repeat;
-  animation: ping-progress-slide 1.1s ease-in-out infinite;
+  overflow: hidden;
   pointer-events: none;
 }
-.lnl-ping-panel:not(.is-motion-enabled) .lnl-ping-plot-progress {
+.lnl-ping-plot-progress::after {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 50%;
+  background: linear-gradient(90deg, transparent, var(--lnl-green), transparent);
+  animation: ping-progress-slide 1.1s ease-in-out infinite;
+  will-change: transform;
+  content: '';
+}
+.lnl-ping-panel:not(.is-motion-enabled) .lnl-ping-plot-progress::after {
+  width: 100%;
   animation: none;
-  background-size: 100% 100%;
-  opacity: 0.5;
+  opacity: 0.45;
+  will-change: auto;
 }
 .lnl-ping-plot-head {
   display: flex;
@@ -1902,7 +2134,7 @@ onUnmounted(() => {
   background: var(--lnl-green);
   box-shadow: 0 0 8px color-mix(in srgb, var(--lnl-green) 60%, transparent);
 }
-.lnl-ping-live-state.is-refreshing i {
+.lnl-ping-panel.is-motion-enabled .lnl-ping-live-state.is-refreshing i {
   animation: ping-live-pulse 720ms ease-in-out infinite alternate;
 }
 .lnl-ping-live-state.is-stale {
@@ -2101,6 +2333,11 @@ onUnmounted(() => {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .lnl-ping-select-thumb,
+  .lnl-mini-switch,
+  .lnl-mini-switch::after {
+    transition: none;
+  }
   .lnl-ping-panel.is-motion-enabled
     :is(
       .lnl-ping-toolbar,
@@ -2108,10 +2345,30 @@ onUnmounted(() => {
       .lnl-ping-probe,
       .lnl-ping-probe-skeleton-card,
       .lnl-ping-plot-head,
-      .lnl-ping-chart
+      .lnl-ping-chart,
+      .lnl-ping-progress i,
+      .lnl-ping-live-state.is-refreshing i
     ) {
     animation: none;
   }
+}
+.lnl-ping-panel:not(.is-motion-enabled)
+  :is(.lnl-ping-select-thumb, .lnl-mini-switch, .lnl-mini-switch::after, .lnl-ping-probe::before) {
+  transition: none;
+}
+:global(html.is-motion-reduced)
+  .lnl-ping-panel.is-motion-enabled
+  :is(
+    .lnl-ping-toolbar,
+    .lnl-ping-probes-head,
+    .lnl-ping-probe,
+    .lnl-ping-probe-skeleton-card,
+    .lnl-ping-plot-head,
+    .lnl-ping-chart,
+    .lnl-ping-progress i,
+    .lnl-ping-live-state.is-refreshing i
+  ) {
+  animation: none;
 }
 @keyframes ping-skeleton-pulse {
   from {
@@ -2129,10 +2386,10 @@ onUnmounted(() => {
 }
 @keyframes ping-progress-slide {
   from {
-    background-position: -60% 0;
+    transform: translate3d(-100%, 0, 0);
   }
   to {
-    background-position: 160% 0;
+    transform: translate3d(260%, 0, 0);
   }
 }
 </style>

@@ -24,6 +24,7 @@ html.lnl-theme-transitioning::view-transition-old(root) {
 
 html.lnl-theme-transitioning::view-transition-new(root) {
   z-index: 2;
+  will-change: clip-path;
   animation: lnl-theme-reveal 680ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
@@ -32,6 +33,96 @@ html.lnl-theme-transitioning body *,
 html.lnl-theme-transitioning body *::before,
 html.lnl-theme-transitioning body *::after {
   transition: none !important;
+}
+
+html.lnl-theme-transitioning .lnl-custom-cursor-ring.is-visible,
+html.lnl-shell-morphing .lnl-custom-cursor-ring.is-visible {
+  view-transition-name: lnl-cursor-ring;
+}
+
+html.lnl-theme-transitioning .lnl-custom-cursor-dot.is-visible,
+html.lnl-shell-morphing .lnl-custom-cursor-dot.is-visible {
+  view-transition-name: lnl-cursor-dot;
+}
+
+html.lnl-theme-transitioning::view-transition-group(lnl-cursor-ring),
+html.lnl-shell-morphing::view-transition-group(lnl-cursor-ring) {
+  z-index: 9998;
+  animation-duration: 280ms;
+  animation-timing-function: var(--lnl-ease-out);
+}
+
+html.lnl-theme-transitioning::view-transition-group(lnl-cursor-dot),
+html.lnl-shell-morphing::view-transition-group(lnl-cursor-dot) {
+  z-index: 9999;
+  animation-duration: 240ms;
+  animation-timing-function: var(--lnl-ease-out);
+}
+
+html.lnl-theme-transitioning::view-transition-old(lnl-cursor-ring),
+html.lnl-shell-morphing::view-transition-old(lnl-cursor-ring),
+html.lnl-theme-transitioning::view-transition-old(lnl-cursor-dot),
+html.lnl-shell-morphing::view-transition-old(lnl-cursor-dot) {
+  mix-blend-mode: normal;
+  animation: lnl-cursor-vt-out 240ms var(--lnl-ease-out) both;
+}
+
+html.lnl-theme-transitioning::view-transition-new(lnl-cursor-ring),
+html.lnl-shell-morphing::view-transition-new(lnl-cursor-ring),
+html.lnl-theme-transitioning::view-transition-new(lnl-cursor-dot),
+html.lnl-shell-morphing::view-transition-new(lnl-cursor-dot) {
+  mix-blend-mode: normal;
+  animation: lnl-cursor-vt-in 260ms var(--lnl-ease-out) both;
+}
+
+@keyframes lnl-cursor-vt-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes lnl-cursor-vt-in {
+  from {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+html.lnl-theme-transitioning #lnl-appearance-panel .lnl-appearance-segments::before,
+html.lnl-theme-transitioning #lnl-appearance-panel .lnl-palette-thumb {
+  transition:
+    transform 280ms var(--lnl-ease-spring, cubic-bezier(0.34, 1.32, 0.64, 1)),
+    opacity 160ms var(--lnl-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) !important;
+}
+
+html.lnl-theme-transitioning .lnl-header,
+html.lnl-theme-transitioning .ed-header,
+html.lnl-theme-transitioning .node-card,
+html.lnl-theme-transitioning .lnl-visitor,
+html.lnl-theme-transitioning .lnl-appearance-panel,
+html.lnl-theme-transitioning .lnl-earth-count,
+html.lnl-theme-transitioning .has-custom-bg .ed-node-card,
+html.lnl-theme-transitioning .has-custom-bg .ed-list-wrap,
+html.lnl-theme-transitioning .has-custom-bg .ed-telemetry-cell,
+html.lnl-theme-transitioning [class*='backdrop-blur'],
+html.lnl-shell-morphing .lnl-header,
+html.lnl-shell-morphing .ed-header,
+html.lnl-shell-morphing .node-card,
+html.lnl-shell-morphing .lnl-visitor,
+html.lnl-shell-morphing .lnl-appearance-panel,
+html.lnl-shell-morphing .lnl-earth-count,
+html.lnl-shell-morphing .has-custom-bg .ed-node-card,
+html.lnl-shell-morphing .has-custom-bg .ed-list-wrap,
+html.lnl-shell-morphing .has-custom-bg .ed-telemetry-cell,
+html.lnl-shell-morphing [class*='backdrop-blur'] {
+  backdrop-filter: none !important;
 }
 
 @keyframes lnl-theme-reveal {
@@ -43,20 +134,56 @@ html.lnl-theme-transitioning body *::after {
   }
 }
 
+@keyframes lnl-shell-root-hold {
+  0%,
+  82% {
+    opacity: 1;
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes lnl-shell-root-reveal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes lnl-shell-shared-out {
+  0% {
+    opacity: 1;
+  }
+  68%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes lnl-shell-shared-in {
+  0%,
+  10% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
 html.lnl-shell-morphing [data-vt='brand-mark'] {
   view-transition-name: lnl-brand-mark;
 }
 
-html.lnl-shell-morphing [data-vt='brand-title'] {
-  view-transition-name: lnl-brand-title;
-}
-
-html.lnl-shell-morphing [data-vt='appearance-trigger'] {
-  view-transition-name: lnl-appearance-trigger;
-}
-
 html.lnl-shell-morphing [data-vt='globe-stage'] {
   view-transition-name: lnl-globe-stage;
+}
+
+html.lnl-shell-morphing [data-vt='summary-strip'] {
+  view-transition-name: lnl-summary-strip;
 }
 
 html.lnl-shell-morphing [data-vt='node-toolbar'] {
@@ -71,26 +198,50 @@ html.lnl-shell-morphing #lnl-appearance-panel {
   view-transition-name: lnl-appearance-panel;
 }
 
+html.lnl-shell-morphing::view-transition-old(*),
+html.lnl-shell-morphing::view-transition-new(*) {
+  mix-blend-mode: normal;
+}
+
 html.lnl-shell-morphing::view-transition-old(root) {
   z-index: 1;
-  animation: none;
+  animation: lnl-shell-root-hold 680ms linear both;
 }
 
 html.lnl-shell-morphing::view-transition-new(root) {
   z-index: 2;
-  animation: lnl-theme-reveal 540ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: lnl-shell-root-reveal 680ms var(--lnl-ease-shell-morph, cubic-bezier(0.32, 0.04, 0.12, 1)) both;
 }
 
 html.lnl-shell-morphing::view-transition-group(lnl-brand-mark),
-html.lnl-shell-morphing::view-transition-group(lnl-brand-title),
-html.lnl-shell-morphing::view-transition-group(lnl-appearance-trigger),
-html.lnl-shell-morphing::view-transition-group(lnl-globe-stage),
-html.lnl-shell-morphing::view-transition-group(lnl-node-toolbar),
-html.lnl-shell-morphing::view-transition-group(lnl-detail-header),
+html.lnl-shell-morphing::view-transition-group(lnl-detail-header) {
+  z-index: 28;
+  animation-duration: 620ms;
+  animation-timing-function: var(--lnl-ease-shell-morph, cubic-bezier(0.32, 0.04, 0.12, 1));
+}
+
+html.lnl-shell-morphing::view-transition-group(lnl-globe-stage) {
+  z-index: 6;
+  animation-duration: 680ms;
+  animation-timing-function: var(--lnl-ease-shell-morph, cubic-bezier(0.32, 0.04, 0.12, 1));
+}
+
+html.lnl-shell-morphing::view-transition-group(lnl-summary-strip) {
+  z-index: 16;
+  animation-duration: 620ms;
+  animation-timing-function: var(--lnl-ease-shell-morph, cubic-bezier(0.32, 0.04, 0.12, 1));
+}
+
+html.lnl-shell-morphing::view-transition-group(lnl-node-toolbar) {
+  z-index: 18;
+  animation-duration: 600ms;
+  animation-timing-function: var(--lnl-ease-shell-morph, cubic-bezier(0.32, 0.04, 0.12, 1));
+}
+
 html.lnl-shell-morphing::view-transition-group(lnl-appearance-panel) {
-  z-index: 20;
-  animation-duration: 500ms;
-  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 150;
+  animation-duration: 600ms;
+  animation-timing-function: var(--lnl-ease-shell-morph, cubic-bezier(0.32, 0.04, 0.12, 1));
 }
 
 html.lnl-shell-morphing::view-transition-group(lnl-node-card-0),
@@ -109,14 +260,6 @@ html.lnl-shell-morphing::view-transition-group(lnl-node-card-12),
 html.lnl-shell-morphing::view-transition-group(lnl-node-card-13),
 html.lnl-shell-morphing::view-transition-group(lnl-node-card-14),
 html.lnl-shell-morphing::view-transition-group(lnl-node-card-15),
-html.lnl-shell-morphing::view-transition-group(lnl-node-card-16),
-html.lnl-shell-morphing::view-transition-group(lnl-node-card-17),
-html.lnl-shell-morphing::view-transition-group(lnl-node-card-18),
-html.lnl-shell-morphing::view-transition-group(lnl-node-card-19),
-html.lnl-shell-morphing::view-transition-group(lnl-node-card-20),
-html.lnl-shell-morphing::view-transition-group(lnl-node-card-21),
-html.lnl-shell-morphing::view-transition-group(lnl-node-card-22),
-html.lnl-shell-morphing::view-transition-group(lnl-node-card-23),
 html.lnl-shell-morphing::view-transition-group(lnl-node-row-0),
 html.lnl-shell-morphing::view-transition-group(lnl-node-row-1),
 html.lnl-shell-morphing::view-transition-group(lnl-node-row-2),
@@ -132,122 +275,258 @@ html.lnl-shell-morphing::view-transition-group(lnl-node-row-11),
 html.lnl-shell-morphing::view-transition-group(lnl-node-row-12),
 html.lnl-shell-morphing::view-transition-group(lnl-node-row-13),
 html.lnl-shell-morphing::view-transition-group(lnl-node-row-14),
-html.lnl-shell-morphing::view-transition-group(lnl-node-row-15),
-html.lnl-shell-morphing::view-transition-group(lnl-node-row-16),
-html.lnl-shell-morphing::view-transition-group(lnl-node-row-17),
-html.lnl-shell-morphing::view-transition-group(lnl-node-row-18),
-html.lnl-shell-morphing::view-transition-group(lnl-node-row-19),
-html.lnl-shell-morphing::view-transition-group(lnl-node-row-20),
-html.lnl-shell-morphing::view-transition-group(lnl-node-row-21),
-html.lnl-shell-morphing::view-transition-group(lnl-node-row-22),
-html.lnl-shell-morphing::view-transition-group(lnl-node-row-23) {
-  z-index: 20;
-  animation-duration: 460ms;
-  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-15) {
+  z-index: 24;
+  animation-duration: 640ms;
+  animation-timing-function: var(--lnl-ease-shell-morph, cubic-bezier(0.32, 0.04, 0.12, 1));
 }
 
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-0),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-0),
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-1),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-1),
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-2),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-2),
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-3),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-3),
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-4),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-4),
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-5),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-5),
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-6),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-6),
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-7),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-7),
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-8),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-8),
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-9),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-9),
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-10),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-10),
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-11),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-11),
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-12),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-12),
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-13),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-13),
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-14),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-14),
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-15),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-15),
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-16),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-16),
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-17),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-17),
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-18),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-18),
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-19),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-19),
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-20),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-20),
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-21),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-21),
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-22),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-22),
-html.lnl-shell-morphing::view-transition-old(lnl-node-card-23),
-html.lnl-shell-morphing::view-transition-new(lnl-node-card-23),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-0),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-0),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-1),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-1),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-2),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-2),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-3),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-3),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-4),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-4),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-5),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-5),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-6),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-6),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-7),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-7),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-8),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-8),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-9),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-9),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-10),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-10),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-11),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-11),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-12),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-12),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-13),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-13),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-14),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-14),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-15),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-15),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-16),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-16),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-17),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-17),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-18),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-18),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-19),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-19),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-20),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-20),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-21),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-21),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-22),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-22),
-html.lnl-shell-morphing::view-transition-old(lnl-node-row-23),
-html.lnl-shell-morphing::view-transition-new(lnl-node-row-23) {
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-1),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-1) {
+  animation-delay: 16ms;
+}
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-2),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-2) {
+  animation-delay: 32ms;
+}
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-3),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-3) {
+  animation-delay: 48ms;
+}
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-4),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-4) {
+  animation-delay: 64ms;
+}
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-5),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-5) {
+  animation-delay: 80ms;
+}
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-6),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-6) {
+  animation-delay: 96ms;
+}
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-7),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-8),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-9),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-10),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-11),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-12),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-13),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-14),
+html.lnl-shell-morphing::view-transition-group(lnl-node-card-15),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-7),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-8),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-9),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-10),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-11),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-12),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-13),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-14),
+html.lnl-shell-morphing::view-transition-group(lnl-node-row-15) {
+  animation-delay: 112ms;
+}
+
+html.lnl-shell-morphing::view-transition-old(lnl-summary-strip),
+html.lnl-shell-morphing::view-transition-new(lnl-summary-strip),
+html.lnl-shell-morphing::view-transition-old(lnl-node-toolbar),
+html.lnl-shell-morphing::view-transition-new(lnl-node-toolbar) {
   height: 100%;
+  border-radius: 14px;
   overflow: clip;
 }
 
-html.lnl-shell-morphing::view-transition-group(lnl-appearance-panel) {
-  z-index: 150;
+html.lnl-shell-morphing::view-transition-old(lnl-globe-stage),
+html.lnl-shell-morphing::view-transition-new(lnl-globe-stage),
+html.lnl-shell-morphing::view-transition-old(lnl-brand-mark),
+html.lnl-shell-morphing::view-transition-new(lnl-brand-mark) {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  overflow: visible;
+}
+
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-0),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-1),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-2),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-3),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-4),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-5),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-6),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-7),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-8),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-9),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-10),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-11),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-12),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-13),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-14),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-15),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-0),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-1),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-2),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-3),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-4),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-5),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-6),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-7),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-8),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-9),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-10),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-11),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-12),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-13),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-14),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-15) {
+  height: 100%;
+  border-radius: 14px;
+  object-fit: cover;
+  object-position: top left;
+  overflow: clip;
+}
+
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-0),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-1),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-2),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-3),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-4),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-5),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-6),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-7),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-8),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-9),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-10),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-11),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-12),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-13),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-14),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-15),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-0),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-1),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-2),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-3),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-4),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-5),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-6),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-7),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-8),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-9),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-10),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-11),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-12),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-13),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-14),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-15) {
+  height: 100%;
+  border-radius: 10px;
+  overflow: clip;
+}
+
+html.lnl-shell-morphing::view-transition-old(lnl-detail-header),
+html.lnl-shell-morphing::view-transition-new(lnl-detail-header),
+html.lnl-shell-morphing::view-transition-old(lnl-appearance-panel),
+html.lnl-shell-morphing::view-transition-new(lnl-appearance-panel) {
+  height: 100%;
+  border-radius: 14px;
+  object-fit: cover;
+  object-position: top left;
+  overflow: clip;
+}
+
+html.lnl-shell-morphing::view-transition-old(lnl-summary-strip),
+html.lnl-shell-morphing::view-transition-new(lnl-summary-strip),
+html.lnl-shell-morphing::view-transition-old(lnl-node-toolbar),
+html.lnl-shell-morphing::view-transition-new(lnl-node-toolbar) {
+  height: 100%;
+  border-radius: 14px;
+  overflow: clip;
+}
+
+html.lnl-shell-morphing::view-transition-old(lnl-summary-strip),
+html.lnl-shell-morphing::view-transition-old(lnl-node-toolbar),
+html.lnl-shell-morphing::view-transition-old(lnl-globe-stage),
+html.lnl-shell-morphing::view-transition-old(lnl-brand-mark),
+html.lnl-shell-morphing::view-transition-old(lnl-detail-header),
+html.lnl-shell-morphing::view-transition-old(lnl-appearance-panel),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-0),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-1),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-2),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-3),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-4),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-5),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-6),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-7),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-8),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-9),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-10),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-11),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-12),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-13),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-14),
+html.lnl-shell-morphing::view-transition-old(lnl-node-card-15),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-0),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-1),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-2),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-3),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-4),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-5),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-6),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-7),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-8),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-9),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-10),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-11),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-12),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-13),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-14),
+html.lnl-shell-morphing::view-transition-old(lnl-node-row-15) {
+  animation: lnl-shell-shared-out 640ms var(--lnl-ease-shell-morph, cubic-bezier(0.32, 0.04, 0.12, 1)) both;
+}
+
+html.lnl-shell-morphing::view-transition-new(lnl-summary-strip),
+html.lnl-shell-morphing::view-transition-new(lnl-node-toolbar),
+html.lnl-shell-morphing::view-transition-new(lnl-globe-stage),
+html.lnl-shell-morphing::view-transition-new(lnl-brand-mark),
+html.lnl-shell-morphing::view-transition-new(lnl-detail-header),
+html.lnl-shell-morphing::view-transition-new(lnl-appearance-panel),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-0),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-1),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-2),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-3),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-4),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-5),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-6),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-7),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-8),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-9),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-10),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-11),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-12),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-13),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-14),
+html.lnl-shell-morphing::view-transition-new(lnl-node-card-15),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-0),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-1),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-2),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-3),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-4),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-5),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-6),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-7),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-8),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-9),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-10),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-11),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-12),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-13),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-14),
+html.lnl-shell-morphing::view-transition-new(lnl-node-row-15) {
+  animation: lnl-shell-shared-in 640ms var(--lnl-ease-shell-morph, cubic-bezier(0.32, 0.04, 0.12, 1)) both;
+}
+
+html.lnl-shell-morphing .lnl-detail *,
+html.lnl-shell-morphing .ed-detail *,
+html.lnl-shell-morphing .lnl-earth-overlay > :not(.lnl-earth-readout) {
+  animation: none !important;
 }
 
 html.lnl-shell-morphing body,
@@ -296,6 +575,7 @@ html.lnl-shell-morphing body *::after {
   --font-display:
     'Google Sans Flex Variable', 'Google Sans Flex', 'PingFang SC', 'HarmonyOS Sans SC', 'Noto Sans SC',
     'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-num: var(--font-sans);
   --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace;
   --lnl-green: #167a56;
   --lnl-cyan: #4a9eaa;
@@ -314,21 +594,27 @@ html.lnl-shell-morphing body *::after {
   --lnl-radius-control: 10px;
   --lnl-shadow-card: 0 10px 34px rgba(18, 36, 30, 0.045);
   --lnl-shadow-card-hover: 0 18px 46px rgba(18, 36, 30, 0.1);
+  --lnl-motion-micro: 120ms;
   --lnl-motion-fast: 180ms;
-  --lnl-motion-standard: 320ms;
-  --lnl-motion-emphasis: 560ms;
+  --lnl-motion-standard: 280ms;
+  --lnl-motion-emphasis: 520ms;
   --lnl-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --lnl-ease-emphasis: cubic-bezier(0.16, 1, 0.3, 1);
+  --lnl-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --lnl-ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
+  --lnl-ease-shell-morph: cubic-bezier(0.32, 0.04, 0.12, 1);
   --lnl-z-header: 40;
+  --lnl-z-visitor: 42;
   --lnl-z-floating: 45;
   --lnl-z-popover: 70;
   --lnl-z-dialog: 95;
-  --lnl-z-transition: 105;
-  --lnl-z-intro: 110;
-  --lnl-z-globe-flight: 115;
-  --lnl-z-admin-cover: 125;
-  --lnl-z-tooltip: 160;
-  --lnl-z-dropdown: 180;
+  --lnl-z-dropdown: 105;
+  --lnl-z-tooltip: 110;
+  --lnl-z-toast: 115;
+  --lnl-z-transition: 120;
+  --lnl-z-intro: 130;
+  --lnl-z-globe-flight: 135;
+  --lnl-z-admin-cover: 145;
   --lnl-z-cursor: 2147483000;
   --lnl-safe-top: env(safe-area-inset-top, 0px);
   --lnl-safe-right: env(safe-area-inset-right, 0px);
@@ -385,7 +671,7 @@ html.lnl-shell-morphing body *::after {
 
 /* Palette overrides intentionally leave success, warning and destructive semantic
    tokens unchanged. Accent colors may vary without changing node health meaning. */
-:root[data-palette='aurora'] {
+:root:not([data-ui-style='editorial'])[data-palette='aurora'] {
   --background: #edf8f8;
   --foreground: #172c2f;
   --card: rgb(248 253 253 / 92%);
@@ -413,7 +699,7 @@ html.lnl-shell-morphing body *::after {
   --lnl-surface-active: rgba(222, 240, 241, 0.9);
 }
 
-:root.dark[data-palette='aurora'] {
+:root.dark:not([data-ui-style='editorial'])[data-palette='aurora'] {
   --background: #061013;
   --foreground: #e4f1f2;
   --card: rgb(12 28 31 / 94%);
@@ -442,7 +728,7 @@ html.lnl-shell-morphing body *::after {
   --lnl-shadow-card-hover: 0 20px 54px rgba(0, 0, 0, 0.38), 0 0 28px rgba(103, 225, 231, 0.06);
 }
 
-:root[data-palette='cobalt'] {
+:root:not([data-ui-style='editorial'])[data-palette='cobalt'] {
   --background: #f1f5fb;
   --foreground: #18243a;
   --card: rgb(250 252 255 / 93%);
@@ -470,7 +756,7 @@ html.lnl-shell-morphing body *::after {
   --lnl-surface-active: rgba(226, 234, 247, 0.9);
 }
 
-:root.dark[data-palette='cobalt'] {
+:root.dark:not([data-ui-style='editorial'])[data-palette='cobalt'] {
   --background: #070d18;
   --foreground: #e7edf8;
   --card: rgb(15 24 42 / 95%);
@@ -499,7 +785,7 @@ html.lnl-shell-morphing body *::after {
   --lnl-shadow-card-hover: 0 20px 54px rgba(0, 0, 0, 0.38), 0 0 28px rgba(130, 170, 255, 0.065);
 }
 
-:root[data-palette='amber'] {
+:root:not([data-ui-style='editorial'])[data-palette='amber'] {
   --background: #fbf6eb;
   --foreground: #302615;
   --card: rgb(255 252 245 / 93%);
@@ -527,7 +813,7 @@ html.lnl-shell-morphing body *::after {
   --lnl-surface-active: rgba(244, 234, 213, 0.92);
 }
 
-:root.dark[data-palette='amber'] {
+:root.dark:not([data-ui-style='editorial'])[data-palette='amber'] {
   --background: #151007;
   --foreground: #f5ead8;
   --card: rgb(34 26 13 / 95%);
@@ -556,7 +842,7 @@ html.lnl-shell-morphing body *::after {
   --lnl-shadow-card-hover: 0 20px 54px rgba(0, 0, 0, 0.38), 0 0 28px rgba(242, 189, 98, 0.065);
 }
 
-:root[data-palette='violet'] {
+:root:not([data-ui-style='editorial'])[data-palette='violet'] {
   --background: #f6f3fb;
   --foreground: #201835;
   --card: rgb(252 250 255 / 93%);
@@ -584,7 +870,7 @@ html.lnl-shell-morphing body *::after {
   --lnl-surface-active: rgba(232, 224, 246, 0.91);
 }
 
-:root.dark[data-palette='violet'] {
+:root.dark:not([data-ui-style='editorial'])[data-palette='violet'] {
   --background: #0b0714;
   --foreground: #ede7f9;
   --card: rgb(21 15 36 / 95%);
@@ -613,7 +899,7 @@ html.lnl-shell-morphing body *::after {
   --lnl-shadow-card-hover: 0 20px 54px rgba(0, 0, 0, 0.38), 0 0 28px rgba(184, 146, 255, 0.068);
 }
 
-:root[data-palette='crimson'] {
+:root:not([data-ui-style='editorial'])[data-palette='crimson'] {
   --background: #fbf3f4;
   --foreground: #33171d;
   --card: rgb(255 250 251 / 93%);
@@ -641,7 +927,7 @@ html.lnl-shell-morphing body *::after {
   --lnl-surface-active: rgba(245, 228, 232, 0.92);
 }
 
-:root.dark[data-palette='crimson'] {
+:root.dark:not([data-ui-style='editorial'])[data-palette='crimson'] {
   --background: #14070a;
   --foreground: #f7e6ea;
   --card: rgb(33 14 19 / 95%);
@@ -670,7 +956,7 @@ html.lnl-shell-morphing body *::after {
   --lnl-shadow-card-hover: 0 20px 54px rgba(0, 0, 0, 0.38), 0 0 28px rgba(255, 122, 150, 0.068);
 }
 
-:root[data-palette='glacier'] {
+:root:not([data-ui-style='editorial'])[data-palette='glacier'] {
   --background: #f0f6fa;
   --foreground: #152633;
   --card: rgb(249 253 255 / 93%);
@@ -698,7 +984,7 @@ html.lnl-shell-morphing body *::after {
   --lnl-surface-active: rgba(223, 236, 246, 0.91);
 }
 
-:root.dark[data-palette='glacier'] {
+:root.dark:not([data-ui-style='editorial'])[data-palette='glacier'] {
   --background: #060e14;
   --foreground: #e5f0f7;
   --card: rgb(13 24 34 / 95%);
@@ -727,7 +1013,7 @@ html.lnl-shell-morphing body *::after {
   --lnl-shadow-card-hover: 0 20px 54px rgba(0, 0, 0, 0.38), 0 0 28px rgba(127, 212, 255, 0.068);
 }
 
-:root[data-palette='graphite'] {
+:root:not([data-ui-style='editorial'])[data-palette='graphite'] {
   --background: #f4f5f6;
   --foreground: #1b2026;
   --card: rgb(252 253 254 / 93%);
@@ -755,7 +1041,7 @@ html.lnl-shell-morphing body *::after {
   --lnl-surface-active: rgba(229, 234, 239, 0.92);
 }
 
-:root.dark[data-palette='graphite'] {
+:root.dark:not([data-ui-style='editorial'])[data-palette='graphite'] {
   --background: #090b0d;
   --foreground: #e8ecf0;
   --card: rgb(18 22 26 / 95%);
@@ -951,13 +1237,13 @@ a {
 }
 
 .lnl-reveal-header,
+.lnl-intro-reveal .lnl-dashboard-head,
 .lnl-intro-reveal .lnl-summary-metrics,
 .lnl-intro-reveal .node-info,
 .lnl-intro-reveal .ed-hero,
 .lnl-intro-reveal .ed-ink-band,
 .lnl-intro-reveal .ed-nodes-section {
-  animation: lnl-section-rise 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
-  will-change: opacity, transform;
+  animation: lnl-section-rise 0.45s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 .lnl-intro-reveal .lnl-summary-metrics,
 .lnl-intro-reveal .ed-ink-band {
@@ -987,19 +1273,18 @@ a {
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
+    transform: none;
   }
 }
 .lnl-header {
   position: sticky;
-  z-index: 40;
+  z-index: var(--lnl-z-header, 40);
   top: 0;
   padding-top: var(--lnl-safe-top);
   border-bottom: 1px solid transparent;
   transition:
-    background-color 0.3s ease,
-    border-color 0.3s ease,
-    backdrop-filter 0.3s ease;
+    background-color 260ms var(--lnl-ease-out),
+    border-color 260ms var(--lnl-ease-out);
 }
 .lnl-header.is-scrolled {
   border-color: var(--lnl-line);
@@ -1014,6 +1299,9 @@ a {
   gap: 28px;
   padding: 12px max(clamp(16px, 3vw, 44px), var(--lnl-safe-right)) 12px
     max(clamp(16px, 3vw, 44px), var(--lnl-safe-left));
+}
+.lnl-identity-wrap {
+  min-width: 0;
 }
 .lnl-identity {
   min-width: 0;
@@ -1040,6 +1328,9 @@ a {
   border: 1px solid var(--lnl-line);
   background: var(--lnl-surface);
   box-shadow: 0 0 24px color-mix(in srgb, var(--lnl-green) 8%, transparent);
+  transition:
+    border-color var(--lnl-motion-fast) var(--lnl-ease-out),
+    box-shadow var(--lnl-motion-fast) var(--lnl-ease-out);
 }
 .lnl-identity-mark img {
   width: 100%;
@@ -1082,6 +1373,44 @@ a {
   background: var(--lnl-green);
   box-shadow: 0 0 12px color-mix(in srgb, var(--lnl-green) 72%, transparent);
   animation: lnl-live 2.4s ease-in-out infinite;
+}
+.lnl-header-state-btn {
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+  transition:
+    color var(--lnl-motion-fast) var(--lnl-ease-out),
+    border-color var(--lnl-motion-fast) var(--lnl-ease-out),
+    background-color var(--lnl-motion-fast) var(--lnl-ease-out),
+    transform 120ms var(--lnl-ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .lnl-header-state-btn:hover {
+    border-color: var(--lnl-line);
+    background: var(--lnl-surface);
+    color: var(--foreground);
+  }
+}
+.lnl-header-state-btn:active {
+  transform: scale(0.96);
+}
+.lnl-header-state-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--lnl-green) 58%, transparent);
+  outline-offset: 2px;
+}
+.lnl-header-state-btn.is-warn i {
+  background: #f59e0b;
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.7);
+}
+.lnl-header-state-btn.is-error i {
+  background: #ef4444;
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.7);
+  animation: none;
+}
+.lnl-header-state-btn.is-refreshing i {
+  animation: lnl-live 0.45s ease-in-out infinite;
 }
 .lnl-header-actions {
   display: flex;
@@ -1187,7 +1516,9 @@ a {
 .lnl-dashboard-status dd {
   margin: 8px 0 0;
   color: var(--lnl-green);
-  font: 22px/1 var(--font-mono);
+  font: 600 22px/1 var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
 }
 .lnl-dashboard-status dd span {
   margin-left: 4px;
@@ -1255,29 +1586,27 @@ a {
 }
 .home-view [data-slot='card'],
 .node-card {
-  border: 1px solid color-mix(in srgb, var(--lnl-line) 92%, var(--foreground) 8%) !important;
-  border-radius: var(--lnl-radius-card) !important;
-  background: color-mix(in srgb, var(--background) 95%, var(--lnl-surface)) !important;
-  box-shadow: var(--lnl-shadow-card) !important;
+  border: 1px solid color-mix(in srgb, var(--lnl-line) 92%, var(--foreground) 8%);
+  border-radius: var(--lnl-radius-card);
+  background: color-mix(in srgb, var(--background) 95%, var(--lnl-surface));
+  box-shadow: var(--lnl-shadow-card);
 }
 .node-card.is-offline {
-  border-color: var(--lnl-offline-border) !important;
+  border-color: var(--lnl-offline-border);
 }
 .node-card {
+  contain: layout style;
   isolation: isolate;
-  transition:
-    transform 0.42s cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 0.28s ease,
-    background-color 0.28s ease !important;
 }
 .node-card::before {
   content: none;
 }
-.node-card:hover {
-  z-index: 2;
-  border-color: color-mix(in srgb, var(--lnl-green) 48%, transparent) !important;
-  box-shadow: var(--lnl-shadow-card-hover) !important;
-  transform: translateY(-4px) !important;
+@media (hover: hover) and (pointer: fine) {
+  .node-card:hover {
+    z-index: 2;
+    border-color: color-mix(in srgb, var(--lnl-green) 48%, transparent);
+    box-shadow: var(--lnl-shadow-card-hover);
+  }
 }
 .node-card [class*='font-bold'] {
   font-family: var(--font-sans);
@@ -1330,10 +1659,10 @@ a {
 .lnl-summary .group.h-full {
   position: relative;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--lnl-line) 88%, transparent) !important;
-  border-radius: var(--lnl-radius-card) !important;
-  background: color-mix(in srgb, var(--background) 94%, var(--lnl-surface)) !important;
-  box-shadow: var(--lnl-shadow-card) !important;
+  border: 1px solid color-mix(in srgb, var(--lnl-line) 88%, transparent);
+  border-radius: var(--lnl-radius-card);
+  background: color-mix(in srgb, var(--background) 94%, var(--lnl-surface));
+  box-shadow: var(--lnl-shadow-card);
 }
 .lnl-summary .group.h-full::before {
   content: none;
@@ -1358,8 +1687,8 @@ a {
 }
 .lnl-page-leave-active {
   transition:
-    opacity 0.2s ease,
-    transform 0.24s ease;
+    opacity 180ms var(--lnl-ease-in),
+    transform 200ms var(--lnl-ease-in);
 }
 .lnl-page-enter-from {
   opacity: 0;
@@ -1382,7 +1711,7 @@ a {
 .lnl-detail:not(.is-motion-reduced) .lnl-detail-metrics,
 .lnl-detail:not(.is-motion-reduced) .lnl-detail-info-grid,
 .lnl-detail:not(.is-motion-reduced) .lnl-detail-chart-section {
-  animation: lnl-section-rise 0.44s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: lnl-section-rise 0.44s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 .lnl-detail:not(.is-motion-reduced) .lnl-detail-metrics {
   animation-delay: 55ms;
@@ -1577,8 +1906,10 @@ a {
   text-decoration: none;
   transition: color 0.2s ease;
 }
-.lnl-footer a:hover {
-  color: var(--lnl-green);
+@media (hover: hover) and (pointer: fine) {
+  .lnl-footer a:hover {
+    color: var(--lnl-green);
+  }
 }
 .lnl-footer-meta span {
   margin-left: 8px;
@@ -1596,18 +1927,10 @@ a {
   font: 13px/1.5 var(--font-sans);
 }
 
-.lnl-intro-exit-leave-active {
-  will-change: opacity;
-  transition: opacity 0.18s 0.7s ease;
-}
-.lnl-intro-exit-leave-to {
-  opacity: 0;
-}
-
 @keyframes lnl-live {
   50% {
     opacity: 0.45;
-    box-shadow: 0 0 0 6px color-mix(in srgb, var(--lnl-green) 7%, transparent);
+    transform: scale(0.84);
   }
 }
 
@@ -1619,6 +1942,7 @@ a {
   }
   .lnl-dashboard-status {
     width: 100%;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
@@ -1632,6 +1956,7 @@ a {
     gap: 12px;
     padding: 10px max(16px, var(--lnl-safe-right)) 10px max(16px, var(--lnl-safe-left));
   }
+  .lnl-header-state-wrap,
   .lnl-header-state {
     display: none;
   }
@@ -1649,17 +1974,19 @@ a {
   .lnl-back-top {
     right: max(14px, var(--lnl-safe-right)) !important;
     bottom: max(18px, calc(var(--lnl-safe-bottom) + 14px)) !important;
+    translate: 0 0;
     transition:
-      bottom 0.42s cubic-bezier(0.22, 1, 0.36, 1),
-      color 0.2s ease,
-      background-color 0.2s ease,
-      transform 0.16s ease !important;
+      translate 380ms var(--lnl-ease-out),
+      opacity 180ms var(--lnl-ease-out),
+      color 180ms var(--lnl-ease-out),
+      background-color 180ms var(--lnl-ease-out),
+      transform 140ms var(--lnl-ease-out);
   }
   body:has(.lnl-visitor) .lnl-back-top {
-    bottom: max(80px, calc(var(--lnl-safe-bottom) + 72px)) !important;
+    translate: 0 -62px;
   }
   body:has(.lnl-visitor.is-presenting, .lnl-visitor.is-expanded) .lnl-back-top {
-    bottom: max(280px, calc(var(--lnl-safe-bottom) + 272px)) !important;
+    translate: 0 -262px;
   }
   .lnl-dashboard-head {
     grid-template-columns: 1fr;
@@ -1692,6 +2019,7 @@ a {
   }
   .lnl-dashboard-status {
     width: 100%;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .lnl-dashboard-status > div {
     min-width: 0;
@@ -1762,15 +2090,14 @@ a {
 
 .lnl-ping-dialog {
   transform-origin: 50% 50%;
-  will-change: transform, opacity;
   border-color: color-mix(in srgb, var(--lnl-green) 24%, var(--border)) !important;
   box-shadow: 0 0 3rem color-mix(in srgb, var(--lnl-green) 14%, rgb(0 0 0 / 28%)) !important;
 }
 
 .lnl-ping-dialog-head {
-  min-height: 58px;
+  min-height: 60px;
   gap: 12px;
-  padding: 10px 16px;
+  padding: 12px 52px 12px 18px;
   border-bottom: 1px solid var(--lnl-line);
   background:
     linear-gradient(90deg, color-mix(in srgb, var(--lnl-green) 7%, transparent), transparent 48%),
@@ -1778,7 +2105,7 @@ a {
 }
 
 .lnl-ping-dialog-index {
-  display: grid;
+  display: inline-grid;
   width: 38px;
   height: 38px;
   flex: 0 0 38px;
@@ -1786,7 +2113,10 @@ a {
   border: 1px solid color-mix(in srgb, var(--lnl-green) 52%, var(--lnl-line));
   border-radius: var(--lnl-radius-control);
   color: var(--lnl-green);
-  font: 600 10px/1 var(--font-mono);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
   letter-spacing: 0.08em;
 }
 
@@ -1794,8 +2124,16 @@ a {
   display: block;
   margin-bottom: 3px;
   color: var(--lnl-green);
-  font: 500 9.5px/1.3 var(--font-mono);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1.3;
   letter-spacing: 0.13em;
+}
+
+.lnl-ping-dialog > button[aria-label='关闭'] {
+  top: 16px;
+  right: 14px;
 }
 
 .lnl-ping-dialog[data-state='open'] {
@@ -1903,6 +2241,7 @@ button,
     scroll-behavior: auto;
   }
   .lnl-header,
+  .lnl-back-top,
   .node-card,
   .node-card::before,
   .lnl-footer a {
@@ -1948,4 +2287,64 @@ button,
     opacity: 1;
     transform: none;
   }
+}
+
+html.is-motion-reduced {
+  scroll-behavior: auto;
+}
+html.is-motion-reduced body {
+  transition: none;
+}
+html.is-motion-reduced .lnl-header,
+html.is-motion-reduced .lnl-back-top,
+html.is-motion-reduced .node-card,
+html.is-motion-reduced .node-card::before,
+html.is-motion-reduced .lnl-footer a {
+  transition: none !important;
+}
+
+@media (display-mode: standalone), (display-mode: minimal-ui) {
+  html,
+  body {
+    overscroll-behavior-y: none;
+  }
+}
+html.is-motion-reduced .lnl-header-state i,
+html.is-motion-reduced .lnl-ping-dialog[data-state='open'],
+html.is-motion-reduced .lnl-ping-dialog[data-state='open'] .lnl-ping-dialog-head,
+html.is-motion-reduced .lnl-ping-dialog[data-state='closed'],
+html.is-motion-reduced .lnl-reveal-header,
+html.is-motion-reduced .lnl-intro-reveal .lnl-dashboard-head,
+html.is-motion-reduced .lnl-intro-reveal .lnl-summary-metrics,
+html.is-motion-reduced .lnl-intro-reveal .node-info,
+html.is-motion-reduced .lnl-intro-reveal .ed-hero,
+html.is-motion-reduced .lnl-intro-reveal .ed-ink-band,
+html.is-motion-reduced .lnl-intro-reveal .ed-nodes-section,
+html.is-motion-reduced .lnl-detail .lnl-detail-hero,
+html.is-motion-reduced .lnl-detail .lnl-detail-metrics,
+html.is-motion-reduced .lnl-detail .lnl-detail-info-grid,
+html.is-motion-reduced .lnl-detail .lnl-detail-chart-section {
+  animation: none !important;
+}
+html.is-motion-reduced .lnl-page-enter-active,
+html.is-motion-reduced .lnl-page-leave-active,
+html.is-motion-reduced .status-rotate-enter-active,
+html.is-motion-reduced .status-rotate-leave-active {
+  transition: none;
+}
+html.is-motion-reduced .lnl-page-enter-from,
+html.is-motion-reduced .lnl-page-leave-to,
+html.is-motion-reduced .status-rotate-enter-from,
+html.is-motion-reduced .status-rotate-leave-to {
+  opacity: 1;
+  transform: none;
+}
+html.is-motion-reduced *,
+html.is-motion-reduced *::before,
+html.is-motion-reduced *::after {
+  animation-duration: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0s !important;
+  transition-delay: 0ms !important;
+  scroll-behavior: auto !important;
 }

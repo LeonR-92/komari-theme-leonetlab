@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import type { NodeData } from '@/stores/nodes'
 import type { CurrencyCode } from '@/utils/financeHelper'
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { CardX } from '@/components/ui/card-x'
 import { DataTooltip } from '@/components/ui/data-tooltip'
 import { useBackgroundSurface } from '@/composables/useBackgroundSurface'
 import { useFinanceRates } from '@/composables/useFinanceRates'
+import { useMotionPreference } from '@/composables/useMotionPreference'
 import { useAppStore } from '@/stores/app'
 import { useNodesStore } from '@/stores/nodes'
 import * as financeHelper from '@/utils/financeHelper'
@@ -21,6 +22,7 @@ const NodeEarthMaps = defineAsyncComponent(() => import('@/components/NodeEarthM
 
 const appStore = useAppStore()
 const { pickSurfaceClass } = useBackgroundSurface()
+const { motionReduced } = useMotionPreference()
 const nodesStore = useNodesStore()
 const { rates: exchangeRates, ensureFinanceRates } = useFinanceRates()
 const exchangeRateBaseCurrency = ref<CurrencyCode>(financeHelper.getStoredFinanceCurrency(appStore.nodeCardCurrency))
@@ -29,14 +31,40 @@ const financeRateCurrencies: readonly CurrencyCode[] = financeHelper.DISPLAY_FIN
 const summaryNodes = computed(() => props.nodes ?? nodesStore.nodes)
 const summaryTransitionKey = computed(() => props.transitionKey ?? 'all')
 const metricSwitchTransitionProps = computed(() => ({
-  ...(appStore.disablePageAnimation
+  ...(motionReduced.value
     ? { css: false }
     : { name: 'metric-switch', mode: 'out-in' as const }),
 }))
 
 const openFinanceCard = ref(false)
+const financeLayerElevated = ref(false)
+let financeLayerTimer: number | null = null
 const financeCurrencyMenuOpen = ref(false)
+const financeContainerRef = ref<HTMLElement | null>(null)
 const financeCurrencyMenuRef = ref<HTMLElement | null>(null)
+
+watch(openFinanceCard, (open) => {
+  if (financeLayerTimer !== null) {
+    window.clearTimeout(financeLayerTimer)
+    financeLayerTimer = null
+  }
+  if (open) {
+    financeLayerElevated.value = true
+  }
+  else {
+    financeLayerTimer = window.setTimeout(() => {
+      financeLayerTimer = null
+      financeLayerElevated.value = false
+    }, 220)
+  }
+})
+
+onBeforeUnmount(() => {
+  if (financeLayerTimer !== null) {
+    window.clearTimeout(financeLayerTimer)
+    financeLayerTimer = null
+  }
+})
 
 function getMetricSwitchStyle(index: number): Record<string, string> {
   return {
@@ -44,30 +72,99 @@ function getMetricSwitchStyle(index: number): Record<string, string> {
   }
 }
 
-function closeFinanceCurrencyMenu(): void {
+function closeFinanceCurrencyMenu(restoreFocus = false): void {
+  if (!financeCurrencyMenuOpen.value)
+    return
   financeCurrencyMenuOpen.value = false
+  if (restoreFocus)
+    financeCurrencyMenuRef.value?.querySelector<HTMLButtonElement>('#exchange-rate-base')?.focus({ preventScroll: true })
+}
+
+function closeFinancePopover(restoreFocus = false): void {
+  financeCurrencyMenuOpen.value = false
+  if (!openFinanceCard.value)
+    return
+  openFinanceCard.value = false
+  if (restoreFocus) {
+    financeContainerRef.value?.querySelector<HTMLElement>('[data-finance-trigger]')?.focus({ preventScroll: true })
+  }
+}
+
+function focusCurrencyOption(index: number): void {
+  const options = financeCurrencyMenuRef.value?.querySelectorAll<HTMLButtonElement>('[role="option"]')
+  if (!options?.length)
+    return
+  const clamped = ((index % options.length) + options.length) % options.length
+  options[clamped]?.focus({ preventScroll: true })
+}
+
+function openFinanceCurrencyMenuAndFocus(index?: number): void {
+  financeCurrencyMenuOpen.value = true
+  const targetIndex = index ?? Math.max(0, financeRateCurrencies.indexOf(exchangeRateBaseCurrency.value))
+  void nextTick(() => focusCurrencyOption(targetIndex))
 }
 
 function toggleFinanceCurrencyMenu(): void {
-  financeCurrencyMenuOpen.value = !financeCurrencyMenuOpen.value
+  if (financeCurrencyMenuOpen.value)
+    closeFinanceCurrencyMenu(false)
+  else
+    openFinanceCurrencyMenuAndFocus()
+}
+
+function handleCurrencyListboxKeydown(event: KeyboardEvent, index: number): void {
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    focusCurrencyOption(index + 1)
+  }
+  else if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    focusCurrencyOption(index - 1)
+  }
+  else if (event.key === 'Home') {
+    event.preventDefault()
+    focusCurrencyOption(0)
+  }
+  else if (event.key === 'End') {
+    event.preventDefault()
+    focusCurrencyOption(financeRateCurrencies.length - 1)
+  }
+  else if (event.key === 'Tab') {
+    closeFinanceCurrencyMenu(false)
+  }
 }
 
 function setExchangeRateBaseCurrency(currency: CurrencyCode): void {
   exchangeRateBaseCurrency.value = financeHelper.normalizeCurrency(currency)
   financeHelper.setStoredFinanceCurrency(exchangeRateBaseCurrency.value)
-  closeFinanceCurrencyMenu()
+  closeFinanceCurrencyMenu(true)
 }
 
-function handleFinanceCurrencyDocumentPointerDown(event: PointerEvent): void {
-  const root = financeCurrencyMenuRef.value
-  if (!root || !event.target || root.contains(event.target as Node))
+function handleFinanceDocumentPointerDown(event: PointerEvent): void {
+  const target = event.target as Node | null
+  if (!target)
     return
-  closeFinanceCurrencyMenu()
+  if (financeCurrencyMenuOpen.value && financeCurrencyMenuRef.value && !financeCurrencyMenuRef.value.contains(target))
+    closeFinanceCurrencyMenu()
+  if (openFinanceCard.value && financeContainerRef.value && !financeContainerRef.value.contains(target))
+    closeFinancePopover(false)
 }
 
-function handleFinanceCurrencyKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape')
-    closeFinanceCurrencyMenu()
+function handleFinanceDocumentKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Escape' || event.defaultPrevented)
+    return
+  if (document.querySelector('[role="dialog"][data-state="open"]') || document.getElementById('lnl-appearance-panel'))
+    return
+  if (financeCurrencyMenuOpen.value) {
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    closeFinanceCurrencyMenu(true)
+    return
+  }
+  if (openFinanceCard.value) {
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    closeFinancePopover(true)
+  }
 }
 
 const totalSpeed = computed(() => {
@@ -189,7 +286,7 @@ const wrapperClass = computed(() => showVisualPanel.value
   ? 'p-4 grid grid-cols-12 grid-rows-1 gap-2 h-auto lg:h-58'
   : 'p-4 grid grid-cols-1 gap-2 h-auto')
 const cardGridClass = computed(() => showVisualPanel.value
-  ? 'h-42 -mt-42 col-span-12 row-start-3 z-9 grid grid-cols-12 grid-rows-2 gap-2 lg:mt-0 lg:h-auto lg:col-span-6 lg:row-start-1'
+  ? 'h-42 -mt-42 md:mt-0 md:h-auto col-span-12 row-start-3 z-9 grid grid-cols-12 grid-rows-2 gap-2 lg:col-span-6 lg:row-start-1'
   : 'col-span-1 grid grid-cols-3 lg:grid-cols-6 gap-2')
 
 watch(() => appStore.nodeCardCurrency, (nextCurrency) => {
@@ -198,8 +295,8 @@ watch(() => appStore.nodeCardCurrency, (nextCurrency) => {
 })
 
 onMounted(() => {
-  document.addEventListener('pointerdown', handleFinanceCurrencyDocumentPointerDown, true)
-  document.addEventListener('keydown', handleFinanceCurrencyKeydown)
+  document.addEventListener('pointerdown', handleFinanceDocumentPointerDown, true)
+  document.addEventListener('keydown', handleFinanceDocumentKeydown)
   exchangeRateBaseCurrency.value = financeHelper.getStoredFinanceCurrency(appStore.nodeCardCurrency)
   excludeFreeNodes.value = financeHelper.shouldExcludeFreeNodes()
 
@@ -207,17 +304,17 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('pointerdown', handleFinanceCurrencyDocumentPointerDown, true)
-  document.removeEventListener('keydown', handleFinanceCurrencyKeydown)
+  document.removeEventListener('pointerdown', handleFinanceDocumentPointerDown, true)
+  document.removeEventListener('keydown', handleFinanceDocumentKeydown)
 })
 </script>
 
 <template>
-  <div class="lnl-summary" :class="[wrapperClass, { 'is-motion-reduced': appStore.disablePageAnimation }]">
+  <div class="lnl-summary" :class="[wrapperClass, { 'is-motion-reduced': motionReduced, 'is-finance-elevated': financeLayerElevated }]">
     <div v-if="showEarth" id="lnl-globe-dashboard-slot" data-vt="globe-stage" class="lnl-globe-slot col-span-12 col-start-1 row-start-1 lg:col-span-6 lg:col-start-7" />
     <NodeEarthMaps v-else-if="showMaps" :nodes="globeNodes" class="col-span-12 col-start-1 row-start-1 lg:col-span-6 lg:col-start-7" />
 
-    <div class="lnl-summary-metrics" :class="cardGridClass">
+    <div class="lnl-summary-metrics" data-vt="summary-strip" :class="[cardGridClass, { 'is-finance-elevated': financeLayerElevated }]">
       <CardX
         hoverable
         class="group lnl-summary-surface-motion h-full border-none rounded-md"
@@ -276,12 +373,13 @@ onBeforeUnmount(() => {
         </div>
       </CardX>
       <div
+        ref="financeContainerRef"
         class="relative w-full h-full"
         :class="showVisualPanel ? 'col-span-4 row-span-1 col-start-5 row-start-1' : 'col-span-1 row-start-1 col-start-2 min-h-18 lg:min-h-24 lg:row-start-1 lg:col-start-3'"
       >
         <CardX
           hoverable
-          class="group lnl-summary-surface-motion h-full border-none rounded-md"
+          class="group lnl-summary-surface-motion h-full cursor-pointer border-none rounded-md"
           :class="pickSurfaceClass('bg-background/60 hover:bg-background', 'bg-background/50 hover:bg-background backdrop-blur-xs')"
           content-class="h-full !p-3" role="button" tabindex="0" aria-controls="lnl-finance-popover"
           :aria-expanded="openFinanceCard" data-finance-trigger
@@ -313,65 +411,90 @@ onBeforeUnmount(() => {
         <CardX
           id="lnl-finance-popover"
           hoverable data-finance-popover
-          class="lnl-finance-popover absolute top-0 z-20 h-42 rounded-md border-none"
+          :inert="!openFinanceCard"
+          :aria-hidden="!openFinanceCard"
+          class="lnl-finance-popover absolute top-0 z-20 h-44 rounded-md border-none"
           :class="[
             pickSurfaceClass('bg-background', 'bg-background/50 backdrop-blur-lg'),
             openFinanceCard && 'is-open',
           ]"
-          content-class="h-full !p-4" @click="openFinanceCard = false"
+          content-class="h-full !p-3.5"
         >
           <div class="flex h-full min-w-0 flex-col overflow-visible">
-            <div class="shrink-0 grid grid-cols-3 gap-1.5">
-              <div v-for="(item, index) in financeSummaryItems" :key="item.label" class="min-w-0">
-                <div class="flex mb-1.5 items-center text-xs font-medium text-muted-foreground">
-                  {{ item.label }}
-                </div>
-                <Transition v-bind="metricSwitchTransitionProps">
-                  <div
-                    :key="`remaining-value-${summaryTransitionKey}-${exchangeRateBaseCurrency}`" class="flex min-w-0 items-baseline truncate"
-                    :style="getMetricSwitchStyle(index)"
-                  >
-                    <span class="shrink-0 text-xs mr-0.5 font-semibold leading-none text-muted-foreground">
-                      {{ item.symbol }}
-                    </span>
-                    <span class=" text-sm md:text-lg font-bold leading-none tracking-tight">
-                      {{ item.value }}
-                    </span>
+            <div class="shrink-0 flex items-start gap-2">
+              <div class="min-w-0 flex-1 grid grid-cols-3 gap-1.5">
+                <div v-for="(item, index) in financeSummaryItems" :key="item.label" class="min-w-0">
+                  <div class="flex mb-1.5 items-center text-xs font-medium text-muted-foreground">
+                    {{ item.label }}
                   </div>
-                </Transition>
+                  <Transition v-bind="metricSwitchTransitionProps">
+                    <div
+                      :key="`remaining-value-${summaryTransitionKey}-${exchangeRateBaseCurrency}`" class="flex min-w-0 items-baseline truncate"
+                      :style="getMetricSwitchStyle(index)"
+                    >
+                      <span class="shrink-0 text-xs mr-0.5 font-semibold leading-none text-muted-foreground">
+                        {{ item.symbol }}
+                      </span>
+                      <span class=" text-sm md:text-lg font-bold leading-none tracking-tight">
+                        {{ item.value }}
+                      </span>
+                    </div>
+                  </Transition>
+                </div>
               </div>
+              <button
+                type="button"
+                class="lnl-finance-close shrink-0"
+                aria-label="关闭财务汇率详情"
+                @click.stop="closeFinancePopover(true)"
+              >
+                ×
+              </button>
             </div>
             <div class="flex-1" />
             <div class="shrink-0 flex flex-col flex-1">
               <div class="flex mb-1 items-center justify-between gap-2">
-                <div class="flex items-center gap-1 text-xs font-medium tracking-wider text-muted-foreground">
-                  今日汇率
+                <div class="flex items-center gap-1.5 text-xs font-medium tracking-wider text-muted-foreground">
+                  <span>今日汇率</span>
+                  <button
+                    type="button"
+                    class="rounded-sm border border-border/70 px-1.5 py-0.5 text-[9px] font-medium transition-colors"
+                    :class="excludeFreeNodes ? 'border-[color:var(--lnl-green)]/45 bg-[color:var(--lnl-green)]/10 text-[var(--lnl-green)]' : 'bg-background/60 text-muted-foreground hover:text-foreground'"
+                    :aria-pressed="excludeFreeNodes"
+                    @click.stop="excludeFreeNodes = !excludeFreeNodes; financeHelper.setExcludeFreeNodes(excludeFreeNodes)"
+                  >
+                    {{ excludeFreeNodes ? '已排免费' : '含免费节点' }}
+                  </button>
                 </div>
                 <div ref="financeCurrencyMenuRef" class="relative shrink-0" @click.stop>
                   <button
                     id="exchange-rate-base" type="button"
-                    class="flex items-center gap-1 rounded-sm border border-border/70 bg-background/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus:text-foreground"
+                    class="flex items-center gap-1 rounded-sm border border-border/70 bg-background/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-[color:var(--lnl-green)]/40 focus:text-foreground"
                     name="exchange-rate-base" aria-label="切换汇率基准币种" aria-haspopup="listbox"
                     :aria-expanded="financeCurrencyMenuOpen" @click.stop="toggleFinanceCurrencyMenu"
-                    @keydown.down.prevent="financeCurrencyMenuOpen = true"
+                    @keydown.down.prevent="openFinanceCurrencyMenuAndFocus()"
+                    @keydown.up.prevent="openFinanceCurrencyMenuAndFocus(financeRateCurrencies.length - 1)"
                   >
                     <span>{{ exchangeRateBaseCurrency }}</span>
-                    <span aria-hidden="true" class="text-[8px] leading-none">▾</span>
+                    <span aria-hidden="true" class="inline-block text-[8px] leading-none transition-transform duration-150" :class="financeCurrencyMenuOpen && 'rotate-180'">▾</span>
                   </button>
-                  <div
-                    v-if="financeCurrencyMenuOpen" role="listbox" aria-label="汇率基准币种"
-                    class="absolute right-0 top-full z-30 mt-1 min-w-[76px] border border-[color:var(--lnl-line)] bg-background/95 p-0.5 shadow-lg backdrop-blur-md"
-                  >
-                    <button
-                      v-for="currency in financeRateCurrencies" :key="currency" type="button" role="option"
-                      :aria-selected="currency === exchangeRateBaseCurrency"
-                      class="flex w-full items-center justify-between gap-2 px-2 py-1 text-left text-[10px] font-medium text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
-                      :class="currency === exchangeRateBaseCurrency && 'bg-foreground/5 text-foreground'"
-                      @click.stop="setExchangeRateBaseCurrency(currency)"
+                  <Transition name="lnl-currency-menu" :css="!motionReduced">
+                    <div
+                      v-if="financeCurrencyMenuOpen" role="listbox" aria-label="汇率基准币种"
+                      class="lnl-currency-listbox absolute right-0 top-full z-30 mt-1 min-w-[76px] rounded-md border border-[color:var(--lnl-line)] bg-background/95 p-0.5 shadow-lg backdrop-blur-md"
                     >
-                      {{ currency }}
-                    </button>
-                  </div>
+                      <button
+                        v-for="(currency, currencyIndex) in financeRateCurrencies" :key="currency" type="button" role="option"
+                        :aria-selected="currency === exchangeRateBaseCurrency"
+                        class="flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1 text-left text-[10px] font-medium text-muted-foreground outline-none transition-colors hover:bg-foreground/5 hover:text-foreground focus-visible:bg-foreground/8 focus-visible:text-foreground"
+                        :class="currency === exchangeRateBaseCurrency && 'bg-foreground/5 text-foreground'"
+                        @click.stop="setExchangeRateBaseCurrency(currency)"
+                        @keydown="handleCurrencyListboxKeydown($event, currencyIndex)"
+                      >
+                        {{ currency }}
+                      </button>
+                    </div>
+                  </Transition>
                 </div>
               </div>
               <div class="flex-1" />
@@ -411,9 +534,9 @@ onBeforeUnmount(() => {
             <span class="lnl-metric-tag" aria-hidden="true">SUM</span>
           </div>
           <DataTooltip
-            as="span" placement="top"
+            as="span" portal placement="top"
             :content="`↑ ${formattedTrafficUp.value} ${formattedTrafficUp.unit}\n↓ ${formattedTrafficDown.value} ${formattedTrafficDown.unit}`"
-            class="min-w-0" content-class="whitespace-pre px-2 py-1 left-0 -translate-x-0 leading-normal"
+            class="min-w-0" content-class="whitespace-pre px-2 py-1 leading-normal"
           >
             <Transition v-bind="metricSwitchTransitionProps">
               <div
@@ -491,12 +614,40 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.lnl-summary:has(.has-region-readout),
+.lnl-summary:has(.lnl-finance-popover.is-open),
+.lnl-summary.is-finance-elevated {
+  position: relative;
+  z-index: 20;
+}
+
+.lnl-summary:has(.has-region-readout) #lnl-globe-dashboard-slot {
+  position: relative;
+  z-index: 15;
+}
+
+.lnl-summary-metrics:has(.lnl-finance-popover.is-open),
+.lnl-summary-metrics.is-finance-elevated {
+  z-index: 20;
+}
+
 .lnl-summary-surface-motion {
   transition:
     transform var(--lnl-motion-standard) var(--lnl-ease-out),
     box-shadow var(--lnl-motion-standard) ease,
     border-color var(--lnl-motion-fast) ease,
     background-color var(--lnl-motion-fast) ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lnl-summary [data-finance-trigger]:hover {
+    border-color: color-mix(in srgb, var(--lnl-green) 42%, var(--lnl-line));
+    transform: translate3d(0, -1px, 0);
+  }
+}
+
+.lnl-summary [data-finance-trigger]:active {
+  transform: scale(0.992);
 }
 
 .lnl-summary.is-motion-reduced .lnl-summary-surface-motion {
@@ -518,32 +669,106 @@ onBeforeUnmount(() => {
     opacity 180ms ease;
 }
 
-.group:hover .lnl-metric-tag {
-  border-color: color-mix(in srgb, var(--lnl-line) 92%, var(--foreground) 8%);
-  color: var(--muted-foreground);
-  opacity: 1;
+@media (hover: hover) and (pointer: fine) {
+  .group:hover .lnl-metric-tag {
+    border-color: color-mix(in srgb, var(--lnl-line) 92%, var(--foreground) 8%);
+    color: var(--muted-foreground);
+    opacity: 1;
+  }
 }
 
 .lnl-finance-popover {
   left: 50%;
   width: 260%;
   max-width: 22rem;
+  visibility: hidden;
   opacity: 0;
   pointer-events: none;
   box-shadow:
-    0 0 20px color-mix(in srgb, var(--lnl-green) 11%, transparent),
-    0 0 0 1px color-mix(in srgb, var(--lnl-green) 18%, var(--lnl-line));
-  transform: translate3d(-50%, -25%, 0) scale(0.5);
+    0 12px 32px color-mix(in srgb, var(--lnl-green) 11%, rgb(0 0 0 / 14%)),
+    0 0 0 1px color-mix(in srgb, var(--lnl-green) 22%, var(--lnl-line));
+  transform: translate3d(-50%, -10px, 0) scale(0.96);
   transform-origin: top center;
   transition:
-    opacity 180ms ease,
-    transform 280ms cubic-bezier(0.16, 1, 0.3, 1);
+    opacity 150ms var(--lnl-ease-in),
+    transform 160ms var(--lnl-ease-in),
+    visibility 0s linear 160ms;
 }
 
 .lnl-finance-popover.is-open {
+  visibility: visible;
   opacity: 1;
   pointer-events: auto;
   transform: translate3d(-50%, -5%, 0) scale(1);
+  transition:
+    opacity 180ms var(--lnl-ease-out),
+    transform 220ms var(--lnl-ease-emphasis),
+    visibility 0s linear 0s;
+}
+
+.lnl-finance-close {
+  position: relative;
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  margin: -4px -4px 0 0;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    transform 120ms var(--lnl-ease-out);
+}
+
+.lnl-finance-close::after {
+  content: '';
+  position: absolute;
+  inset: -10px;
+}
+
+.lnl-currency-listbox {
+  transform-origin: top right;
+}
+
+.lnl-currency-menu-enter-active,
+.lnl-currency-menu-leave-active {
+  transition:
+    opacity 130ms ease,
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lnl-currency-menu-enter-from,
+.lnl-currency-menu-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -4px, 0) scale(0.96);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lnl-finance-close:hover {
+    background: color-mix(in srgb, var(--lnl-green) 10%, transparent);
+    color: var(--foreground);
+  }
+}
+
+.lnl-finance-close:active {
+  transform: scale(0.92);
+}
+
+.lnl-finance-close:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--lnl-green) 46%, transparent);
+  outline-offset: 1px;
+}
+
+.lnl-summary.is-motion-reduced .lnl-finance-popover,
+.lnl-summary.is-motion-reduced .lnl-finance-close {
+  transition: none;
 }
 
 .metric-switch-enter-active,
@@ -573,7 +798,7 @@ onBeforeUnmount(() => {
     left: auto;
     width: calc(200% + 8px);
     max-width: calc(100vw - 32px);
-    transform: translate3d(0, -18%, 0) scale(0.92);
+    transform: translate3d(0, -10px, 0) scale(0.96);
     transform-origin: top right;
   }
 
@@ -617,6 +842,8 @@ onBeforeUnmount(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .lnl-finance-popover,
+  .lnl-finance-close,
   .metric-switch-enter-active,
   .metric-switch-leave-active {
     transition: none;
@@ -629,5 +856,11 @@ onBeforeUnmount(() => {
     transform: none;
     filter: none;
   }
+}
+
+:global(html.is-motion-reduced) .metric-switch-enter-active,
+:global(html.is-motion-reduced) .metric-switch-leave-active {
+  transition: none;
+  transition-delay: 0ms;
 }
 </style>

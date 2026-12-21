@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { CurrencyCode } from '@/utils/financeHelper'
 import { Icon } from '@iconify/vue'
-import { computed, defineAsyncComponent, onBeforeMount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeMount, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import DetailChartSkeleton from '@/components/DetailChartSkeleton.vue'
 import { DataTooltip } from '@/components/ui/data-tooltip'
@@ -12,16 +12,21 @@ import { useAppStore } from '@/stores/app'
 import { useNodesStore } from '@/stores/nodes'
 import * as financeHelper from '@/utils/financeHelper'
 import {
+  computeTrafficBurnForecast,
+  computeTrafficCycleProgress,
   formatBytesPerSecondWithConfig,
   formatBytesWithConfig,
   formatDateTime,
+  formatTrafficCycleCountdown,
   formatTrafficCycleLabel,
   formatTrafficCycleShortBadge,
+  formatTrafficLimitPolicy,
   formatUptimeWithFormat,
 } from '@/utils/helper'
 import { getOSImage, getOSName } from '@/utils/osImageHelper'
 import { getRegionDisplayName, getRegionFlagUrl } from '@/utils/regionHelper'
-import { getBillingCycleText, getExpireText } from '@/utils/tagHelper'
+import { getBillingCycleText, getExpireText, getExpireTextClass, hasIPv4, hasIPv6, parseTags } from '@/utils/tagHelper'
+import { useVisibleMinuteClock } from '@/utils/visibleMinuteClock'
 
 const LoadChart = defineAsyncComponent({
   loader: () => import('@/components/LoadChart.vue'),
@@ -37,6 +42,7 @@ const PingChart = defineAsyncComponent({
 const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
+const minuteClock = useVisibleMinuteClock()
 const nodesStore = useNodesStore()
 const { motionReduced } = useMotionPreference()
 const { rates: exchangeRates, ensureFinanceRates } = useFinanceRates()
@@ -52,23 +58,83 @@ onBeforeMount(() => {
     window.scrollTo({ top: 0, behavior: 'instant' })
 })
 
-onMounted(() => {
-  financeBaseCurrency.value = financeHelper.getStoredFinanceCurrency(appStore.nodeCardCurrency)
-  void ensureFinanceRates()
-})
+function goToAdjacentNode(targetUuid?: string | null) {
+  if (!targetUuid)
+    return
+  void router.push({ name: 'instance-detail', params: { id: targetUuid } })
+}
 
-const formatBytes = (bytes: number) => formatBytesWithConfig(bytes, appStore.byteDecimals)
-const formatBytesPerSecond = (bytes: number) => formatBytesPerSecondWithConfig(bytes, appStore.byteDecimals)
-const formatUptime = (seconds: number) => formatUptimeWithFormat(seconds, 'minute')
+function filterByGroup(groupName: string) {
+  const firstGroup = groupName.split(';').map(item => item.trim()).find(Boolean)
+  if (!firstGroup)
+    return
+  appStore.nodeSelectedGroup = firstGroup
+  void router.push('/')
+}
+
+function filterByTag(tag: string) {
+  appStore.nodeTagFilter = tag
+  void router.push('/')
+}
 
 const nodeUuid = computed(() => {
   const id = route.params.id
   return Array.isArray(id) ? (id[0] ?? '') : (id ?? '')
 })
 const data = computed(() => nodesStore.nodesByUuid.get(nodeUuid.value))
+const nodeIndex = computed(() => nodesStore.nodes.findIndex(item => item.uuid === nodeUuid.value))
+const prevNode = computed(() => nodeIndex.value > 0 ? nodesStore.nodes[nodeIndex.value - 1] : null)
+const nextNode = computed(() => nodeIndex.value >= 0 && nodeIndex.value < nodesStore.nodes.length - 1 ? nodesStore.nodes[nodeIndex.value + 1] : null)
+const nodeTags = computed(() => data.value ? parseTags(data.value.tags).map(tag => tag.text) : [])
+const nodeHasIpv4 = computed(() => data.value ? hasIPv4(data.value.ipv4) : false)
+const nodeHasIpv6 = computed(() => data.value ? hasIPv6(data.value.ipv6) : false)
+
+function handleDetailKeydown(event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey)
+    return
+  const target = event.target instanceof HTMLElement ? event.target : null
+  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable))
+    return
+  if (event.key === '[' && prevNode.value) {
+    event.preventDefault()
+    goToAdjacentNode(prevNode.value.uuid)
+  }
+  else if (event.key === ']' && nextNode.value) {
+    event.preventDefault()
+    goToAdjacentNode(nextNode.value.uuid)
+  }
+}
+
+onMounted(() => {
+  financeBaseCurrency.value = financeHelper.getStoredFinanceCurrency(appStore.nodeCardCurrency)
+  void ensureFinanceRates()
+  window.addEventListener('keydown', handleDetailKeydown)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleDetailKeydown)
+})
+
+const formatBytes = (bytes: number) => formatBytesWithConfig(bytes, appStore.byteDecimals)
+const formatBytesPerSecond = (bytes: number) => formatBytesPerSecondWithConfig(bytes, appStore.byteDecimals)
+const formatUptime = (seconds: number) => formatUptimeWithFormat(seconds, 'minute')
+
+watch(nodeUuid, () => {
+  if (window.scrollY !== 0)
+    window.scrollTo({ top: 0, behavior: 'instant' })
+})
 
 const liveGpuDetails = computed(() => data.value?.gpu_detailed_info ?? [])
 const liveGpuCount = computed(() => data.value?.gpu_count || liveGpuDetails.value.length)
+const publicRemarkText = computed(() => data.value?.public_remark?.trim() ?? '')
+
+const resolvedSourceCurrency = computed(() => data.value ? financeHelper.resolveCurrency(data.value.currency) : null)
+const rawCurrencyLabel = computed(() => String(data.value?.currency || '').trim().toUpperCase() || 'CNY')
+
+function formatRawCurrencyValue(amount: number): string {
+  const safe = Number.isFinite(amount) ? amount : 0
+  return `${safe.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${rawCurrencyLabel.value}`
+}
 
 function formatFinanceMetricValue(amountCNY: number, currency: CurrencyCode): string {
   const targetRate = exchangeRates.value[currency] || 1
@@ -79,24 +145,64 @@ function formatFinanceMetricValue(amountCNY: number, currency: CurrencyCode): st
 const nodePriceText = computed(() => {
   if (!data.value)
     return '-'
-  const priceCNY = financeHelper.calculateValueCNY(data.value, exchangeRates.value)
-  if (priceCNY <= 0)
-    return formatFinanceMetricValue(0, financeBaseCurrency.value)
-  return `${formatFinanceMetricValue(priceCNY, financeBaseCurrency.value)} / ${getBillingCycleText(data.value.billing_cycle, appStore.lang)}`
+  const rawPrice = Number(data.value.price)
+  if (!Number.isFinite(rawPrice) || rawPrice === 0)
+    return appStore.lang === 'zh-CN' ? '未设置' : 'Unset'
+  if (rawPrice < 0)
+    return appStore.lang === 'zh-CN' ? '免费' : 'Free'
+  const formattedPrice = resolvedSourceCurrency.value === null
+    ? formatRawCurrencyValue(rawPrice)
+    : formatFinanceMetricValue(financeHelper.calculateValueCNY(data.value, exchangeRates.value), financeBaseCurrency.value)
+  const billingCycle = Number(data.value.billing_cycle)
+  if (billingCycle < 0)
+    return `${formattedPrice} / 一次性`
+  if (!Number.isFinite(billingCycle) || billingCycle === 0)
+    return formattedPrice
+  return `${formattedPrice} / ${getBillingCycleText(data.value.billing_cycle, appStore.lang)}`
 })
 
 const monthlyAverageCostText = computed(() => {
   if (!data.value)
     return '-'
-  if (Number(data.value.billing_cycle) <= 0)
-    return '一次性付费'
+  const rawPrice = Number(data.value.price)
+  if (rawPrice < 0)
+    return appStore.lang === 'zh-CN' ? '免费' : 'Free'
+  if (!Number.isFinite(rawPrice) || rawPrice === 0)
+    return '-'
+  const billingCycle = Number(data.value.billing_cycle)
+  if (billingCycle < 0)
+    return appStore.lang === 'zh-CN' ? '一次性付费' : 'One-time'
+  if (!Number.isFinite(billingCycle) || billingCycle <= 0)
+    return appStore.lang === 'zh-CN' ? '不适用' : 'N/A'
+  if (resolvedSourceCurrency.value === null)
+    return formatRawCurrencyValue(rawPrice / billingCycle * 30)
   return formatFinanceMetricValue(financeHelper.calculateMonthlyAverageCostCNY(data.value, exchangeRates.value), financeBaseCurrency.value)
 })
 
+const dailyAverageCostSub = computed(() => {
+  if (!data.value)
+    return ''
+  const rawPrice = Number(data.value.price)
+  const billingCycle = Number(data.value.billing_cycle)
+  if (!Number.isFinite(rawPrice) || rawPrice <= 0 || !Number.isFinite(billingCycle) || billingCycle <= 0)
+    return ''
+  if (resolvedSourceCurrency.value === null)
+    return `日均 ${formatRawCurrencyValue(rawPrice / billingCycle)}`
+  return `日均 ${formatFinanceMetricValue(financeHelper.calculateDailyCostCNY(data.value, exchangeRates.value), financeBaseCurrency.value)}`
+})
+
+const hasValidExpiryDate = computed(() => Boolean(data.value?.expired_at && formatDateTime(data.value.expired_at, 'YYYY-MM-DD') !== '-'))
+
 const expiredAtText = computed(() => {
-  if (!data.value?.expired_at)
+  if (!hasValidExpiryDate.value || !data.value?.expired_at)
     return '长期有效'
   return getExpireText(data.value.expired_at, appStore.lang)
+})
+
+const expiredAtClass = computed(() => {
+  if (!hasValidExpiryDate.value || !data.value?.expired_at)
+    return ''
+  return getExpireTextClass(data.value.expired_at)
 })
 
 const trafficCycleLabel = computed(() =>
@@ -106,11 +212,25 @@ const trafficCycleLabel = computed(() =>
     data.value?.traffic_cycle_start,
     data.value?.traffic_cycle_end,
     data.value?.traffic_calibrated,
+    data.value?.traffic_timezone || appStore.publicSettings?.traffic_default_timezone,
+    data.value?.traffic_fixed_days,
   ),
 )
 
 const trafficCycleBadge = computed(() =>
   formatTrafficCycleShortBadge(data.value?.traffic_cycle_mode),
+)
+
+const trafficLimitPolicy = computed(() =>
+  formatTrafficLimitPolicy(data.value?.traffic_limit_type),
+)
+
+const trafficCycleCountdown = computed(() =>
+  formatTrafficCycleCountdown(data.value?.traffic_cycle_end, minuteClock.value),
+)
+
+const trafficCycleProgress = computed(() =>
+  computeTrafficCycleProgress(data.value?.traffic_cycle_start, data.value?.traffic_cycle_end, minuteClock.value),
 )
 
 const totalTrafficUsed = computed(() => {
@@ -136,6 +256,17 @@ const trafficSummaryText = computed(() => {
   return `${used} / 无限制`
 })
 
+const trafficUsedPercent = computed(() => {
+  const limit = data.value?.traffic_limit ?? 0
+  if (limit <= 0)
+    return 0
+  return Math.min(100, (totalTrafficUsed.value / limit) * 100)
+})
+
+const trafficForecast = computed(() =>
+  computeTrafficBurnForecast(trafficUsedPercent.value, trafficCycleProgress.value),
+)
+
 const lastReportText = computed(() => {
   const formatted = formatDateTime(data.value?.time)
   return formatted === '-' ? '暂无上报记录' : formatted
@@ -144,11 +275,31 @@ const lastReportText = computed(() => {
 
 <template>
   <div class="ed-detail mx-auto max-w-[1520px]" :class="{ 'is-motion-reduced': motionReduced }">
-    <div class="ed-detail-crumb">
+    <div class="ed-detail-crumb flex flex-wrap items-center justify-between gap-2">
       <button type="button" class="ed-back-btn" @click="router.push('/')">
         <Icon icon="tabler:arrow-left" :width="15" :height="15" />
         <span>返回观测总览</span>
       </button>
+      <div v-if="prevNode || nextNode" class="flex items-center gap-1.5">
+        <button
+          type="button" class="ed-back-btn"
+          :disabled="!prevNode"
+          :aria-label="prevNode ? `上一节点：${prevNode.name}` : '无上一节点'"
+          @click="goToAdjacentNode(prevNode?.uuid)"
+        >
+          <Icon icon="tabler:chevron-left" :width="14" :height="14" />
+          <span class="hidden sm:inline">上一节点</span>
+        </button>
+        <button
+          type="button" class="ed-back-btn"
+          :disabled="!nextNode"
+          :aria-label="nextNode ? `下一节点：${nextNode.name}` : '无下一节点'"
+          @click="goToAdjacentNode(nextNode?.uuid)"
+        >
+          <span class="hidden sm:inline">下一节点</span>
+          <Icon icon="tabler:chevron-right" :width="14" :height="14" />
+        </button>
+      </div>
     </div>
 
     <div v-if="!nodesStore.initialized" class="ed-detail-loading" role="status">
@@ -181,12 +332,28 @@ const lastReportText = computed(() => {
               <i aria-hidden="true" />
               {{ data.online ? '在线' : '离线' }}
             </span>
+            <span v-if="appStore.isLoggedIn && data.hidden" class="ed-cycle-pill">已隐藏</span>
+            <span v-if="data.auto_renewal" class="ed-cycle-pill">自动续费</span>
+            <span v-if="nodeHasIpv4" class="ed-cycle-pill">IPv4</span>
+            <span v-if="nodeHasIpv6" class="ed-cycle-pill">IPv6</span>
           </div>
           <h1 class="ed-serif">
             {{ data.name }}
           </h1>
-          <p v-if="data.public_remark" class="ed-detail-remark">
-            {{ data.public_remark }}
+          <div class="flex flex-wrap items-center gap-1.5 text-[11.5px] text-[var(--ed-muted)]">
+            <span v-if="data.temp > 0">温度 {{ data.temp.toFixed(1) }} °C</span>
+            <span>TCP {{ data.connections ?? 0 }} · UDP {{ data.connections_udp ?? 0 }}</span>
+            <span>· 进程 {{ data.process ?? 0 }}</span>
+            <button v-if="data.group?.trim()" type="button" class="ed-cycle-pill cursor-pointer" @click="filterByGroup(data.group)">
+              分组：{{ data.group.split(';')[0] }}
+            </button>
+            <button v-for="(tag, idx) in nodeTags" :key="`${tag}-${idx}`" type="button" class="ed-cycle-pill cursor-pointer" @click="filterByTag(tag)">
+              #{{ tag }}
+            </button>
+            <span v-if="appStore.isLoggedIn && data.version" class="ed-cycle-pill">Agent {{ data.version }}</span>
+          </div>
+          <p v-if="publicRemarkText" class="ed-detail-remark">
+            {{ publicRemarkText }}
           </p>
         </div>
 
@@ -206,10 +373,11 @@ const lastReportText = computed(() => {
         <div class="ed-spec-cell">
           <span>月均折算</span>
           <strong>{{ monthlyAverageCostText }}</strong>
+          <small v-if="dailyAverageCostSub">{{ dailyAverageCostSub }}</small>
         </div>
         <div class="ed-spec-cell">
           <span>到期时间</span>
-          <strong>{{ expiredAtText }}</strong>
+          <strong :class="expiredAtClass">{{ expiredAtText }}</strong>
         </div>
         <div class="ed-spec-cell">
           <span>当前负载</span>
@@ -245,9 +413,12 @@ const lastReportText = computed(() => {
                   </button>
                   <template #content>
                     <div class="space-y-2 text-xs leading-relaxed">
-                      <div v-for="(device, idx) in liveGpuDetails" :key="`${device.name}-${idx}`" class="flex justify-between gap-3">
-                        <strong>{{ device.name || `GPU ${idx + 1}` }}</strong>
-                        <span>{{ Math.round(device.utilization * 10) / 10 }}% · {{ device.temperature }}°C</span>
+                      <div v-for="(device, idx) in liveGpuDetails" :key="`${device.name}-${idx}`" class="flex flex-col gap-0.5 border-t border-border/50 pt-1.5 first:border-t-0 first:pt-0">
+                        <div class="flex justify-between gap-3">
+                          <strong>{{ device.name || `GPU ${idx + 1}` }}</strong>
+                          <span>{{ Math.round(device.utilization * 10) / 10 }}% · {{ device.temperature }}°C</span>
+                        </div>
+                        <span class="text-[11px] text-muted-foreground">{{ formatBytes(device.memory_used) }} / {{ formatBytes(device.memory_total) }}</span>
                       </div>
                     </div>
                   </template>
@@ -269,14 +440,31 @@ const lastReportText = computed(() => {
             </div>
             <div>
               <dt>内存 / 磁盘</dt>
-              <dd>{{ formatBytes(data.mem_total) }} RAM · {{ formatBytes(data.disk_total) }} Disk</dd>
+              <dd>
+                {{ formatBytes(data.mem_total) }} RAM
+                <template v-if="data.swap_total > 0">
+                  · {{ formatBytes(data.swap_total) }} Swap
+                </template>
+                · {{ formatBytes(data.disk_total) }} Disk
+              </dd>
             </div>
             <div>
               <dt>总流量与账本</dt>
-              <dd class="flex flex-wrap items-center gap-2">
-                <span>{{ trafficSummaryText }}</span>
-                <span v-if="trafficCycleBadge" class="ed-cycle-pill">{{ trafficCycleBadge }}</span>
-                <small v-if="trafficCycleLabel" class="text-[var(--ed-muted)]">{{ trafficCycleLabel }}</small>
+              <dd class="grid gap-1.5">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span>{{ trafficSummaryText }}</span>
+                  <span v-if="trafficCycleBadge" class="ed-cycle-pill">{{ trafficCycleBadge }}</span>
+                  <span v-if="data.traffic_calibrated" class="ed-cycle-pill">已校准</span>
+                </div>
+                <small class="text-[11.5px] text-[var(--ed-muted)] tabular-nums">
+                  ↑ {{ formatBytes(data.net_total_up ?? 0) }} · ↓ {{ formatBytes(data.net_total_down ?? 0) }}
+                </small>
+                <small class="text-[11.5px] text-[var(--ed-muted)]">
+                  策略：{{ trafficLimitPolicy }}<template v-if="trafficCycleCountdown"> · {{ trafficCycleCountdown }}</template><template v-if="trafficCycleLabel"> · {{ trafficCycleLabel }}</template><template v-if="trafficForecast"> · {{ trafficForecast.label }}</template>
+                </small>
+                <div v-if="trafficCycleProgress !== null" class="ed-cycle-progress" :title="`周期已推进 ${trafficCycleProgress}%`">
+                  <span :style="{ transform: `scaleX(${Math.min(1, Math.max(0, trafficCycleProgress / 100))})` }" />
+                </div>
               </dd>
             </div>
             <div>
@@ -350,18 +538,33 @@ const lastReportText = computed(() => {
   transition: transform 180ms var(--ed-ease-reveal);
 }
 
-.ed-back-btn:hover {
-  border-color: var(--ed-accent);
-  background: color-mix(in srgb, var(--ed-accent) 6%, var(--ed-surface-raised));
-  color: var(--ed-accent);
-}
+@media (hover: hover) and (pointer: fine) {
+  .ed-back-btn:hover {
+    border-color: var(--ed-accent);
+    background: color-mix(in srgb, var(--ed-accent) 6%, var(--ed-surface-raised));
+    color: var(--ed-accent);
+  }
 
-.ed-back-btn:hover :deep(svg) {
-  transform: translate3d(-3px, 0, 0);
+  .ed-back-btn:hover :deep(svg) {
+    transform: translate3d(-3px, 0, 0);
+  }
 }
 
 .ed-back-btn:active {
   transform: scale(0.975);
+}
+
+.ed-back-btn:focus-visible,
+.ed-empty-btn:focus-visible {
+  outline: 2px solid var(--ed-accent);
+  outline-offset: 2px;
+}
+
+@media (pointer: coarse) {
+  .ed-back-btn,
+  .ed-empty-btn {
+    min-height: 44px;
+  }
 }
 
 .ed-detail-head {
@@ -428,9 +631,13 @@ const lastReportText = computed(() => {
 }
 
 .ed-detail-remark {
-  margin: 8px 0 0;
-  color: var(--ed-muted);
-  font-size: 14px;
+  margin: 10px 0 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--ed-accent);
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--ed-accent-tint) 65%, var(--ed-surface-soft));
+  color: var(--ed-ink-soft);
+  font-size: 13.5px;
 }
 
 .ed-detail-uptime {
@@ -463,13 +670,18 @@ const lastReportText = computed(() => {
 }
 
 .ed-spec-strip {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1px;
-  overflow: hidden;
-  border: 1px solid var(--ed-line);
-  border-radius: 14px;
-  background: var(--ed-line);
+  gap: 6px;
+  overflow: visible;
+  padding: 6px;
+  border: 1px solid color-mix(in srgb, var(--ed-line-strong) 78%, transparent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--ed-surface-soft) 84%, var(--ed-bg));
+  box-shadow:
+    inset 0 1px 2px rgba(20, 20, 19, 0.04),
+    0 2px 10px rgba(20, 20, 19, 0.03);
 }
 
 @media (min-width: 900px) {
@@ -481,8 +693,11 @@ const lastReportText = computed(() => {
 .ed-spec-cell {
   display: grid;
   gap: 5px;
-  padding: 15px 16px;
+  padding: 14px 15px;
+  border: 1px solid color-mix(in srgb, var(--ed-line) 78%, transparent);
+  border-radius: 11px;
   background: var(--ed-surface-raised);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, white 50%, transparent);
 }
 
 .ed-spec-cell span {
@@ -491,9 +706,18 @@ const lastReportText = computed(() => {
 }
 
 .ed-spec-cell strong {
+  font-family: var(--font-num);
   font-size: 14.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+.ed-spec-cell small {
+  color: var(--ed-muted);
+  font: 400 11px/1.2 var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
 }
 
 .ed-spec-panels {
@@ -517,8 +741,10 @@ const lastReportText = computed(() => {
   transition: box-shadow 180ms ease;
 }
 
-.ed-spec-card:hover {
-  box-shadow: var(--ed-ring-card-hover, 0 0 0 1px var(--ed-line-strong));
+@media (hover: hover) and (pointer: fine) {
+  .ed-spec-card:hover {
+    box-shadow: var(--ed-ring-card-hover, 0 0 0 1px var(--ed-line-strong));
+  }
 }
 
 .ed-spec-card h2 {
@@ -544,6 +770,13 @@ const lastReportText = computed(() => {
   font-size: 13px;
 }
 
+@media (max-width: 420px) {
+  .ed-spec-card dl > div {
+    grid-template-columns: 82px minmax(0, 1fr);
+    gap: 8px;
+  }
+}
+
 .ed-spec-card dt {
   color: var(--ed-subtle);
 }
@@ -561,7 +794,58 @@ const lastReportText = computed(() => {
   border-radius: 999px;
   background: var(--ed-surface-soft);
   color: var(--ed-accent);
-  font: 600 11px/1.3 var(--font-mono);
+  font: 600 11px/1.3 var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.ed-gpu-chip {
+  position: relative;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    transform 120ms var(--ed-ease-reveal);
+}
+
+.ed-gpu-chip::after {
+  content: '';
+  position: absolute;
+  inset: -6px -4px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ed-gpu-chip:hover {
+    border-color: var(--ed-accent);
+    background: color-mix(in srgb, var(--ed-accent) 12%, var(--ed-surface-soft));
+  }
+}
+
+.ed-gpu-chip:active {
+  transform: scale(0.96);
+}
+
+.ed-gpu-chip:focus-visible {
+  outline: 2px solid var(--ed-accent);
+  outline-offset: 2px;
+}
+
+.ed-cycle-progress {
+  height: 4px;
+  width: 100%;
+  max-width: 240px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--ed-line);
+}
+
+.ed-cycle-progress span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--ed-accent);
+  transform-origin: left center;
+  transition: transform 320ms var(--ed-ease-reveal);
 }
 
 .ed-chart-section {
@@ -606,16 +890,18 @@ const lastReportText = computed(() => {
     color 150ms ease;
 }
 
-.ed-empty-btn:hover {
-  border-color: var(--ed-accent);
-  color: var(--ed-accent);
+@media (hover: hover) and (pointer: fine) {
+  .ed-empty-btn:hover {
+    border-color: var(--ed-accent);
+    color: var(--ed-accent);
+  }
 }
 
 .ed-detail:not(.is-motion-reduced) .ed-detail-head,
 .ed-detail:not(.is-motion-reduced) .ed-spec-strip,
 .ed-detail:not(.is-motion-reduced) .ed-spec-panels,
 .ed-detail:not(.is-motion-reduced) .ed-chart-section {
-  animation: ed-detail-rise 360ms var(--ed-ease-reveal) both;
+  animation: ed-detail-rise 360ms var(--ed-ease-reveal) backwards;
 }
 
 .ed-detail:not(.is-motion-reduced) .ed-spec-strip {
@@ -648,12 +934,15 @@ const lastReportText = computed(() => {
 @media (prefers-reduced-motion: reduce) {
   .ed-back-btn,
   .ed-back-btn :deep(svg),
-  .ed-spec-card {
+  .ed-spec-card,
+  .ed-gpu-chip,
+  .ed-cycle-progress span {
     transition: none;
   }
 
   .ed-back-btn:hover :deep(svg),
-  .ed-back-btn:active {
+  .ed-back-btn:active,
+  .ed-gpu-chip:active {
     transform: none;
   }
 
@@ -663,5 +952,19 @@ const lastReportText = computed(() => {
   .ed-chart-section {
     animation: none !important;
   }
+}
+
+.ed-detail.is-motion-reduced .ed-back-btn,
+.ed-detail.is-motion-reduced .ed-back-btn :deep(svg),
+.ed-detail.is-motion-reduced .ed-spec-card,
+.ed-detail.is-motion-reduced .ed-gpu-chip,
+.ed-detail.is-motion-reduced .ed-cycle-progress span {
+  transition: none;
+}
+
+.ed-detail.is-motion-reduced .ed-back-btn:hover :deep(svg),
+.ed-detail.is-motion-reduced .ed-back-btn:active,
+.ed-detail.is-motion-reduced .ed-gpu-chip:active {
+  transform: none;
 }
 </style>

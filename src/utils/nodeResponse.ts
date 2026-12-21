@@ -20,7 +20,7 @@ export function normalizeUuidCollection<T extends { uuid: string }>(
       continue
 
     const uuid = typeof item.uuid === 'string' ? item.uuid.trim() : ''
-    if (!uuid)
+    if (!uuid || uuid === '__proto__' || uuid === 'constructor' || uuid === 'prototype')
       continue
 
     normalized[uuid] = item

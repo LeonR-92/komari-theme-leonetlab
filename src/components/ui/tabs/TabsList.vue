@@ -29,10 +29,36 @@ const { motionReduced } = useMotionPreference()
     <TabsIndicator
       v-if="variant !== 'line'"
       data-slot="tabs-indicator"
-      class="lnl-tabs-indicator pointer-events-none absolute top-1 bottom-1 left-0 z-0 w-[var(--reka-tabs-indicator-size)] translate-x-[var(--reka-tabs-indicator-position)] rounded-[calc(var(--lnl-radius-control)-2px)] transition-[width,transform,opacity] duration-220 ease-[var(--lnl-ease-emphasis)] motion-reduce:transition-none"
-      :class="{ 'transition-none': motionReduced }"
+      class="lnl-tabs-indicator pointer-events-none absolute top-1 bottom-1 left-0 z-0 rounded-[calc(var(--lnl-radius-control)-2px)]"
+      :class="{ 'is-motion-reduced': motionReduced }"
       aria-hidden="true"
     />
     <slot />
   </TabsList>
 </template>
+
+<style scoped>
+.lnl-tabs-indicator {
+  width: var(--reka-tabs-indicator-size, 0px);
+  transform: translate3d(var(--reka-tabs-indicator-position, 0px), 0, 0);
+  transition:
+    transform 320ms var(--lnl-ease-spring, cubic-bezier(0.34, 1.32, 0.64, 1)),
+    width 320ms var(--lnl-ease-spring, cubic-bezier(0.34, 1.32, 0.64, 1)),
+    opacity 160ms var(--lnl-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+  will-change: transform, width;
+}
+
+.lnl-tabs-indicator.is-motion-reduced {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lnl-tabs-indicator {
+    transition: none;
+  }
+}
+
+:global(html.is-motion-reduced) .lnl-tabs-indicator {
+  transition: none;
+}
+</style>

@@ -153,10 +153,18 @@ export function useNodePingDisplay(
   const latencyRenderBars = computed(() => withLiveTail('latency', latencyBars.value))
   const lossRenderBars = computed(() => withLiveTail('loss', lossBars.value))
 
+  const liveAllTimedOut = computed(() =>
+    livePing.value.loss !== null
+    && livePing.value.loss >= 100
+    && livePing.value.latency === null,
+  )
+
   const latencyDisplay = computed(() => {
     if (livePing.value.latency !== null)
       return `${Math.round(livePing.value.latency)} ms`
-    if (pingStats.hasData.value)
+    if (liveAllTimedOut.value)
+      return options.emptyDisplayText ?? '-'
+    if (pingStats.hasData.value && pingStats.avgLatency.value !== null)
       return `${Math.round(pingStats.avgLatency.value)} ms`
     if (pingStats.loading.value)
       return options.loadingDisplayText ?? '加载中'
@@ -166,28 +174,59 @@ export function useNodePingDisplay(
   const lossDisplay = computed(() => {
     if (livePing.value.loss !== null)
       return `${livePing.value.loss.toFixed(1)}%`
-    if (pingStats.hasData.value)
+    if (pingStats.hasData.value && pingStats.avgLoss.value !== null)
       return `${pingStats.avgLoss.value.toFixed(1)}%`
     if (pingStats.loading.value)
       return options.loadingDisplayText ?? '加载中'
     return options.emptyDisplayText ?? '-'
   })
 
+  const probeBreakdown = computed(() => {
+    const pingMap = resolvedNode.value?.ping
+    if (!pingMap || typeof pingMap !== 'object')
+      return ''
+    const entries = Object.values(pingMap)
+      .filter(entry => entry && typeof entry.name === 'string' && entry.name.trim().length > 0)
+      .slice(0, 6)
+    if (entries.length === 0)
+      return ''
+    return entries.map((entry) => {
+      const lat = typeof entry.latest === 'number' && Number.isFinite(entry.latest) && entry.latest >= 0
+        ? `${Math.round(entry.latest)}ms`
+        : '-'
+      const loss = typeof entry.loss === 'number' && Number.isFinite(entry.loss)
+        ? `${Math.max(0, Math.min(100, entry.loss)).toFixed(0)}%`
+        : '-'
+      return `${entry.name.trim()}: ${lat} (${loss})`
+    }).join(' · ')
+  })
+
   const latencyPanelTooltip = computed(() => {
-    if (livePing.value.latency !== null)
-      return `实时延迟 ${Math.round(livePing.value.latency)} ms`
-    if (!pingStats.hasData.value) {
-      if (pingStats.loading.value)
-        return options.loadingPanelTooltipText?.latency ?? ''
-      return options.emptyPanelTooltipText?.latency ?? ''
+    let headline = ''
+    if (livePing.value.latency !== null) {
+      headline = `实时延迟 ${Math.round(livePing.value.latency)} ms`
     }
-    return `平均延迟 ${Math.round(pingStats.avgLatency.value)} ms`
+    else if (liveAllTimedOut.value) {
+      headline = '全部探测超时（100% 丢包）'
+    }
+    else if (!pingStats.hasData.value || pingStats.avgLatency.value === null) {
+      if (pingStats.loading.value)
+        headline = options.loadingPanelTooltipText?.latency ?? ''
+      else if (pingStats.hasData.value && pingStats.avgLoss.value !== null && pingStats.avgLoss.value >= 100)
+        headline = '全部探测超时（100% 丢包）'
+      else
+        headline = options.emptyPanelTooltipText?.latency ?? ''
+    }
+    else {
+      headline = `平均延迟 ${Math.round(pingStats.avgLatency.value)} ms`
+    }
+    return headline && probeBreakdown.value ? `${headline} — ${probeBreakdown.value}` : headline
   })
 
   const lossPanelTooltip = computed(() => {
     if (livePing.value.loss !== null)
       return `实时丢包 ${livePing.value.loss.toFixed(1)}%`
-    if (!pingStats.hasData.value) {
+    if (!pingStats.hasData.value || pingStats.avgLoss.value === null) {
       if (pingStats.loading.value)
         return options.loadingPanelTooltipText?.loss ?? ''
       return options.emptyPanelTooltipText?.loss ?? ''

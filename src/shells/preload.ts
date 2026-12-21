@@ -10,8 +10,6 @@ export function preloadShell(style: UiStyle): Promise<unknown> {
       import('@/shells/editorial/EditorialHomeView.vue'),
       import('@/shells/editorial/EditorialInstanceDetail.vue'),
       import('@/shells/editorial/EditorialFooter.vue'),
-      import('@/shells/editorial/EditorialNodeCard.vue'),
-      import('@/shells/editorial/EditorialNodeList.vue'),
     ]).catch((error) => {
       editorialPreloadPromise = null
       throw error

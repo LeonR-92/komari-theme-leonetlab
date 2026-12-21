@@ -18,6 +18,8 @@ export interface MeInfo {
   'logged_in': boolean
   'username': string
   '2fa_enabled'?: boolean
+  '2fa_enabled_at'?: string | null
+  'step_up_expires_at'?: string | null
   'sso_id'?: string
   'sso_type'?: string
   'uuid'?: string
@@ -238,7 +240,16 @@ export class KomariApi {
         signal: controller.signal,
       })
 
-      clearTimeout(timeoutId)
+      if (!response.ok) {
+        let errorMessage = `HTTP error: ${response.status}`
+        try {
+          const errorBody = await response.json() as Partial<ApiResponse<unknown>>
+          if (typeof errorBody?.message === 'string' && errorBody.message.trim())
+            errorMessage = errorBody.message
+        }
+        catch {}
+        throw new ApiError(errorMessage, 'error', response.status)
+      }
 
       const result: ApiResponse<T> = await response.json()
 
@@ -249,10 +260,12 @@ export class KomariApi {
       return result.data
     }
     catch (error) {
-      clearTimeout(timeoutId)
       if (error instanceof ApiError)
         throw error
       throw new ApiError(`Network error: ${error instanceof Error ? error.message : String(error)}`, 'error')
+    }
+    finally {
+      clearTimeout(timeoutId)
     }
   }
 
@@ -272,8 +285,6 @@ export class KomariApi {
         signal: controller.signal,
       })
 
-      clearTimeout(timeoutId)
-
       if (!response.ok) {
         throw new ApiError(`HTTP error: ${response.status}`, 'error', response.status)
       }
@@ -281,10 +292,12 @@ export class KomariApi {
       return await response.json()
     }
     catch (error) {
-      clearTimeout(timeoutId)
       if (error instanceof ApiError)
         throw error
       throw new ApiError(`Network error: ${error instanceof Error ? error.message : String(error)}`, 'error')
+    }
+    finally {
+      clearTimeout(timeoutId)
     }
   }
 
@@ -308,7 +321,16 @@ export class KomariApi {
         signal: controller.signal,
       })
 
-      clearTimeout(timeoutId)
+      if (!response.ok) {
+        let errorMessage = `HTTP error: ${response.status}`
+        try {
+          const errorBody = await response.json() as Partial<ApiResponse<unknown>>
+          if (typeof errorBody?.message === 'string' && errorBody.message.trim())
+            errorMessage = errorBody.message
+        }
+        catch {}
+        throw new ApiError(errorMessage, 'error', response.status)
+      }
 
       const result = await response.json()
 
@@ -326,10 +348,12 @@ export class KomariApi {
       return apiResult.data
     }
     catch (error) {
-      clearTimeout(timeoutId)
       if (error instanceof ApiError)
         throw error
       throw new ApiError(`Network error: ${error instanceof Error ? error.message : String(error)}`, 'error')
+    }
+    finally {
+      clearTimeout(timeoutId)
     }
   }
 

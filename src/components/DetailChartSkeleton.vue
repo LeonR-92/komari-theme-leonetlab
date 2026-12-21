@@ -41,19 +41,27 @@
 }
 
 .lnl-detail-chart-skeleton-grid span {
+  position: relative;
+  overflow: hidden;
   min-height: 11.75rem;
   border: 1px solid color-mix(in srgb, var(--lnl-green) 12%, color-mix(in srgb, var(--border) 72%, transparent));
   border-radius: var(--radius-md);
-  background:
-    linear-gradient(
-      100deg,
-      transparent 20%,
-      color-mix(in srgb, var(--lnl-green) 5%, color-mix(in srgb, var(--foreground) 2.5%, transparent)) 50%,
-      transparent 80%
-    ),
-    color-mix(in srgb, var(--card) 76%, transparent);
-  background-size: 220% 100%;
+  background: color-mix(in srgb, var(--card) 76%, transparent);
+}
+
+.lnl-detail-chart-skeleton-grid span::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    100deg,
+    transparent 20%,
+    color-mix(in srgb, var(--lnl-green) 5%, color-mix(in srgb, var(--foreground) 2.5%, transparent)) 50%,
+    transparent 80%
+  );
+  transform: translate3d(-100%, 0, 0);
   animation: lnl-chart-skeleton 1.4s ease-in-out infinite;
+  pointer-events: none;
 }
 
 .lnl-detail-chart-skeleton-grid span:last-child {
@@ -62,11 +70,11 @@
 
 @keyframes lnl-chart-skeleton {
   from {
-    background-position: 100% 0;
+    transform: translate3d(-100%, 0, 0);
   }
 
   to {
-    background-position: -100% 0;
+    transform: translate3d(100%, 0, 0);
   }
 }
 
@@ -96,12 +104,15 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .lnl-detail-chart-skeleton-grid span {
+  .lnl-detail-chart-skeleton-grid span::after {
+    display: none;
     animation: none;
   }
 }
 
-:global(.is-motion-reduced) .lnl-detail-chart-skeleton-grid span {
+:global(html.is-motion-reduced) .lnl-detail-chart-skeleton-grid span::after,
+:global(.is-motion-reduced) .lnl-detail-chart-skeleton-grid span::after {
+  display: none;
   animation: none;
 }
 </style>

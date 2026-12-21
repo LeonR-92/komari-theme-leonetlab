@@ -173,7 +173,16 @@ async function loadWorldGeoJson(): Promise<WorldGeoJson> {
   if (cachedWorldGeoJson)
     return cachedWorldGeoJson
 
-  const response = await fetch(WORLD_MAP_ASSET_URL)
+  const controller = typeof AbortController === 'function' ? new AbortController() : null
+  const timeoutId = controller ? window.setTimeout(() => controller.abort(), 12_000) : null
+  let response: Response
+  try {
+    response = await fetch(WORLD_MAP_ASSET_URL, controller ? { signal: controller.signal } : undefined)
+  }
+  finally {
+    if (timeoutId !== null)
+      window.clearTimeout(timeoutId)
+  }
   if (!response.ok) {
     throw new Error(`Failed to load world map asset: ${response.status}`)
   }

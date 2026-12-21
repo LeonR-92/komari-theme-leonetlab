@@ -1,19 +1,22 @@
 import type { PublicSettings } from '@/utils/api'
+import type { EditorialAccent } from '@/utils/editorialPalettes'
 import type { CurrencyCode } from '@/utils/financeHelper'
 import type { ByteDecimalsConfig } from '@/utils/helper'
 import { useStorageAsync } from '@vueuse/core'
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
+import { EDITORIAL_ACCENT_COLORS, EDITORIAL_ACCENTS, EDITORIAL_THEME_COLORS } from '@/utils/editorialPalettes'
 import { normalizeCurrency } from '@/utils/financeHelper'
+import { sanitizeSafeUrl } from '@/utils/helper'
 import { useVisibleMinuteClock } from '@/utils/visibleMinuteClock'
 
+export { EDITORIAL_ACCENT_COLORS, EDITORIAL_ACCENTS, EDITORIAL_THEME_COLORS }
+export type { EditorialAccent }
 export const COLOR_PALETTES = ['emerald', 'aurora', 'cobalt', 'amber', 'violet', 'crimson', 'glacier', 'graphite'] as const
 export const UI_STYLES = ['observatory', 'editorial'] as const
-export const EDITORIAL_ACCENTS = ['terracotta', 'sage', 'slate'] as const
 export type ThemeMode = 'system' | 'light' | 'dark'
 export type ColorPalette = typeof COLOR_PALETTES[number]
 export type UiStyle = typeof UI_STYLES[number]
-export type EditorialAccent = typeof EDITORIAL_ACCENTS[number]
 export type CursorStyle = 'halo' | 'native'
 export type BillingDisplayPeriod = 'monthly' | 'quarterly' | 'yearly'
 export type NodeCardDensity = 'comfortable' | 'compact'
@@ -108,6 +111,19 @@ function createEnumStorageSerializer<T extends string>(
   }
 }
 
+function createRequiredEnumStorageSerializer<T extends string>(
+  validator: (value: unknown) => value is T,
+  fallback: T,
+) {
+  return {
+    read: (raw: string): T => {
+      const normalized = normalizeStoredToken(raw)
+      return validator(normalized) ? normalized : fallback
+    },
+    write: (value: T): string => value ?? fallback,
+  }
+}
+
 export const PALETTE_THEME_COLORS: Record<ColorPalette, Record<'light' | 'dark', string>> = {
   emerald: { light: '#f4f8f5', dark: '#04100d' },
   aurora: { light: '#edf8f8', dark: '#061013' },
@@ -154,26 +170,6 @@ export const PALETTE_ACCENT_COLORS: Record<ColorPalette, Record<'light' | 'dark'
   },
 }
 
-export const EDITORIAL_THEME_COLORS: Record<'light' | 'dark', string> = {
-  light: '#faf9f5',
-  dark: '#141413',
-}
-
-export const EDITORIAL_ACCENT_COLORS: Record<EditorialAccent, Record<'light' | 'dark', { primary: string, secondary: string }>> = {
-  terracotta: {
-    light: { primary: '#d97757', secondary: '#c15f3c' },
-    dark: { primary: '#e38a6c', secondary: '#c87355' },
-  },
-  sage: {
-    light: { primary: '#6e8b6b', secondary: '#557053' },
-    dark: { primary: '#84a881', secondary: '#6c8e69' },
-  },
-  slate: {
-    light: { primary: '#5c86b4', secondary: '#456d98' },
-    dark: { primary: '#7aa5d4', secondary: '#608bb8' },
-  },
-}
-
 function isValidThemeMode(value: unknown): value is ThemeMode {
   return value === 'system' || value === 'light' || value === 'dark'
 }
@@ -212,30 +208,36 @@ function getBeijingHour(timestamp = Date.now()): number {
   return Number.isFinite(hour) ? hour : 12
 }
 
-function sanitizeSafeUrl(value: string, fallback = ''): string {
-  const trimmed = value.trim()
-  if (!trimmed)
-    return fallback
-  for (let i = 0; i < trimmed.length; i++) {
-    const code = trimmed.charCodeAt(i)
-    if (code <= 31 || code === 127)
-      return fallback
-  }
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//'))
-    return trimmed
+function getSafeLocalStorage(): Storage | undefined {
   try {
-    const parsed = new URL(trimmed)
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
-      ? trimmed
-      : fallback
+    return typeof window !== 'undefined' ? window.localStorage : undefined
+  }
+  catch {
+    return undefined
+  }
+}
+
+const safeLocalStorage = getSafeLocalStorage()
+
+function isValidEarthViewMode(value: unknown): value is EarthViewMode {
+  return value === 'earth' || value === 'earth-stop' || value === 'maps' || value === 'cards' || value === 'hide'
+}
+
+function isValidViewMode(value: unknown): value is NodeViewMode {
+  return value === 'card' || value === 'list'
+}
+
+function readStoredString(key: string, fallback: string): string {
+  try {
+    const raw = localStorage.getItem(key)
+    if (raw == null)
+      return fallback
+    const normalized = normalizeStoredToken(raw)
+    return normalized || fallback
   }
   catch {
     return fallback
   }
-}
-
-function isValidEarthViewMode(value: unknown): value is EarthViewMode {
-  return value === 'earth' || value === 'earth-stop' || value === 'maps' || value === 'cards' || value === 'hide'
 }
 
 const useAppStore = defineStore('app', () => {
@@ -248,44 +250,66 @@ const useAppStore = defineStore('app', () => {
   const themeMode = useStorageAsync<ThemeMode>(
     THEME_MODE_STORAGE_KEY,
     readStoredEnum(THEME_MODE_STORAGE_KEY, isValidThemeMode) ?? 'system',
-    localStorage,
-    { writeDefaults: false },
+    safeLocalStorage,
+    { writeDefaults: false, serializer: createRequiredEnumStorageSerializer(isValidThemeMode, 'system') },
   )
   const hasThemeModeOverride = ref(readStorageFlag(THEME_MODE_OVERRIDE_KEY))
   const storedColorPalette = useStorageAsync<ColorPalette | null>(
     COLOR_PALETTE_STORAGE_KEY,
     readStoredEnum(COLOR_PALETTE_STORAGE_KEY, isValidColorPalette),
-    localStorage,
+    safeLocalStorage,
     { writeDefaults: false, serializer: createEnumStorageSerializer(isValidColorPalette) },
   )
   const hasColorPaletteOverride = ref(readStorageFlag(COLOR_PALETTE_OVERRIDE_KEY))
   const storedUiStyle = useStorageAsync<UiStyle | null>(
     UI_STYLE_STORAGE_KEY,
     readStoredEnum(UI_STYLE_STORAGE_KEY, isValidUiStyle),
-    localStorage,
+    safeLocalStorage,
     { writeDefaults: false, serializer: createEnumStorageSerializer(isValidUiStyle) },
   )
   const hasUiStyleOverride = ref(readStorageFlag(UI_STYLE_OVERRIDE_KEY))
   const storedEditorialAccent = useStorageAsync<EditorialAccent | null>(
     EDITORIAL_ACCENT_STORAGE_KEY,
     readStoredEnum(EDITORIAL_ACCENT_STORAGE_KEY, isValidEditorialAccent),
-    localStorage,
+    safeLocalStorage,
     { writeDefaults: false, serializer: createEnumStorageSerializer(isValidEditorialAccent) },
   )
   const hasEditorialAccentOverride = ref(readStorageFlag(EDITORIAL_ACCENT_OVERRIDE_KEY))
   const storedCursorStyle = useStorageAsync<CursorStyle | null>(
     CURSOR_STYLE_STORAGE_KEY,
     readStoredEnum(CURSOR_STYLE_STORAGE_KEY, isValidCursorStyle),
-    localStorage,
+    safeLocalStorage,
     { writeDefaults: false, serializer: createEnumStorageSerializer(isValidCursorStyle) },
   )
   const hasCursorStyleOverride = ref(readStorageFlag(CURSOR_STYLE_OVERRIDE_KEY))
-  const storedBillingDisplayPeriod = useStorageAsync<BillingDisplayPeriod>(BILLING_PERIOD_STORAGE_KEY, 'monthly', localStorage)
-  const lang = useStorageAsync<Lang>('language', 'zh-CN', localStorage)
+  const storedBillingDisplayPeriod = useStorageAsync<BillingDisplayPeriod>(
+    BILLING_PERIOD_STORAGE_KEY,
+    readStoredEnum(BILLING_PERIOD_STORAGE_KEY, isValidBillingDisplayPeriod) ?? 'monthly',
+    safeLocalStorage,
+    { writeDefaults: false, serializer: createRequiredEnumStorageSerializer(isValidBillingDisplayPeriod, 'monthly') },
+  )
+  const lang = useStorageAsync<Lang>('language', 'zh-CN', safeLocalStorage)
   const publicSettings = ref<PublicSettings>()
   const readThemeString = (key: string, fallback = ''): string => {
     const value = publicSettings.value?.theme_settings?.[key]
     return typeof value === 'string' && value.trim() ? value.trim() : fallback
+  }
+  const readThemeSelect = (key: string): string | undefined => {
+    const value = publicSettings.value?.theme_settings?.[key]
+    return typeof value === 'string' ? value.trim() : undefined
+  }
+  const readThemeBoolean = (key: string, fallback: boolean): boolean => {
+    const value = publicSettings.value?.theme_settings?.[key]
+    if (typeof value === 'boolean')
+      return value
+    if (typeof value === 'string') {
+      const normalized = value.trim().toLowerCase()
+      if (normalized === 'true')
+        return true
+      if (normalized === 'false')
+        return false
+    }
+    return fallback
   }
   const readThemeNumber = (key: string, fallback: number): number => {
     const value = publicSettings.value?.theme_settings?.[key]
@@ -309,41 +333,86 @@ const useAppStore = defineStore('app', () => {
   const brandStatusLabel = computed(() => readThemeString('brandStatusLabel', 'LIVE TELEMETRY'))
   const brandHeroKicker = computed(() => readThemeString('brandHeroKicker', 'GLOBAL NETWORK / LIVE OBSERVATION'))
   const brandHeroTitle = computed(() => readThemeString('brandHeroTitle', '全球节点观测'))
-  const brandHeroDescription = computed(() => readThemeString('brandHeroDescription', `${brandName.value} 的实时状态、资源占用与网络质量。`))
+  const brandHeroDescription = computed(() =>
+    readThemeString(
+      'brandHeroDescription',
+      publicSettings.value?.description?.trim() || `${brandName.value} 的实时状态、资源占用与网络质量。`,
+    ),
+  )
   const homeHeroLayout = computed<HomeHeroLayout>(() => {
-    const value = publicSettings.value?.theme_settings?.homeHeroLayout
+    const value = readThemeSelect('homeHeroLayout')
     return isValidHomeHeroLayout(value) ? value : 'compact'
   })
   const brandIntroEyebrow = computed(() => readThemeString('brandIntroEyebrow', 'NETWORK OBSERVATORY / GLOBAL EDGE'))
   const brandIntroSubtitle = computed(() => readThemeString('brandIntroSubtitle', '正在同步实时节点状态'))
   const brandFooterEyebrow = computed(() => readThemeString('brandFooterEyebrow', 'EDGE / OBSERVATION COMPLETE'))
   const beijingClock = useVisibleMinuteClock()
-  const nodeSelectedGroup = useStorageAsync<string>('nodeSelectedGroup', 'all', localStorage)
+  const nodeSelectedGroup = useStorageAsync<string>(
+    'nodeSelectedGroup',
+    readStoredString('nodeSelectedGroup', 'all'),
+    safeLocalStorage,
+    { writeDefaults: false },
+  )
   const isLoggedIn = ref<boolean>(false)
   const connectionError = ref<boolean>(false)
 
   // 首页滚动位置记忆
   const homeScrollPosition = ref<number>(0)
 
+  // 跨壳共享筛选、排序与管理员隐藏节点状态（切换风格或视图不丢失）
+  const nodeSearchQuery = ref<string>('')
+  const nodeStatusFilter = ref<'all' | 'online' | 'offline'>('all')
+  const nodeRegionFilter = ref<string>('')
+  const nodeTagFilter = ref<string>('')
+  const nodeSortKey = ref<string | null>(null)
+  const nodeSortOrder = ref<'asc' | 'desc'>('asc')
+  const nodeShowHidden = ref<boolean>(true)
+  const serverVersion = ref<{ version: string, hash: string } | null>(null)
+  let serverVersionPromise: Promise<{ version: string, hash: string } | null> | null = null
+
+  function resetNodeFilters(): void {
+    nodeSearchQuery.value = ''
+    nodeStatusFilter.value = 'all'
+    nodeRegionFilter.value = ''
+    nodeTagFilter.value = ''
+  }
+
+  async function loadServerVersion(): Promise<{ version: string, hash: string } | null> {
+    if (serverVersion.value)
+      return serverVersion.value
+    if (!serverVersionPromise) {
+      serverVersionPromise = import('@/utils/api')
+        .then(({ getSharedApi }) => getSharedApi().getVersion())
+        .then((info) => {
+          if (info && typeof info.version === 'string') {
+            serverVersion.value = {
+              version: info.version,
+              hash: typeof info.hash === 'string' ? info.hash : '',
+            }
+          }
+          return serverVersion.value
+        })
+        .catch(() => null)
+        .finally(() => {
+          serverVersionPromise = null
+        })
+    }
+    return serverVersionPromise
+  }
+
   // 使用 null 表示未设置，等待主题配置加载后决定
-  const storedViewMode = useStorageAsync<NodeViewMode | null>('nodeViewMode', null, localStorage)
+  const storedViewMode = useStorageAsync<NodeViewMode | null>(
+    'nodeViewMode',
+    readStoredEnum('nodeViewMode', isValidViewMode),
+    safeLocalStorage,
+    { writeDefaults: false, serializer: createEnumStorageSerializer(isValidViewMode) },
+  )
 
   // 计算属性：从主题配置获取默认视图模式
   const defaultViewMode = computed<NodeViewMode>(() => {
-    const settings = publicSettings.value?.theme_settings
-    if (settings && typeof settings.defaultViewMode === 'string') {
-      const mode = settings.defaultViewMode
-      if (mode === 'card' || mode === 'list') {
-        return mode
-      }
-    }
-    return 'card'
+    const mode = readThemeSelect('defaultViewMode')
+    return isValidViewMode(mode) ? mode : 'card'
   })
-
-  // 校验视图模式是否为合法值
-  function isValidViewMode(value: string | null): value is NodeViewMode {
-    return value === 'card' || value === 'list'
-  }
 
   // 当前实际使用的视图模式
   const nodeViewMode = computed<NodeViewMode>({
@@ -361,12 +430,9 @@ const useAppStore = defineStore('app', () => {
 
   // 计算属性：从主题配置获取 RPC 连接模式
   const rpcTransportMode = computed<RpcTransportMode>(() => {
-    const settings = publicSettings.value?.theme_settings
-    if (settings && typeof settings.rpcTransportMode === 'string') {
-      const mode = settings.rpcTransportMode
-      if (mode === 'websocket' || mode === 'http') {
-        return mode
-      }
+    const mode = readThemeSelect('rpcTransportMode')
+    if (mode === 'websocket' || mode === 'http') {
+      return mode
     }
     return 'websocket'
   })
@@ -381,18 +447,12 @@ const useAppStore = defineStore('app', () => {
   const byteDecimals: ByteDecimalsConfig = { ...BYTE_DECIMALS }
 
   // 计算属性：公告配置
-  const alertEnabled = computed<boolean>(() => {
-    const settings = publicSettings.value?.theme_settings
-    if (settings && typeof settings.alertEnabled === 'boolean') {
-      return settings.alertEnabled
-    }
-    return false
-  })
+  const alertEnabled = computed<boolean>(() => readThemeBoolean('alertEnabled', false))
 
   const alertTitle = computed<string>(() => {
     const settings = publicSettings.value?.theme_settings
     if (settings && typeof settings.alertTitle === 'string') {
-      return settings.alertTitle
+      return settings.alertTitle.trim()
     }
     return ''
   })
@@ -406,57 +466,19 @@ const useAppStore = defineStore('app', () => {
   })
 
   const earthViewMode = computed<EarthViewMode>(() => {
-    const settings = publicSettings.value?.theme_settings
-    if (settings && typeof settings.earthViewMode === 'string' && isValidEarthViewMode(settings.earthViewMode)) {
-      return settings.earthViewMode
-    }
-    return 'earth'
+    const mode = readThemeSelect('earthViewMode')
+    return isValidEarthViewMode(mode) ? mode : 'earth'
   })
 
-  const visitorInfoCardEnabled = computed<boolean>(() => {
-    const settings = publicSettings.value?.theme_settings
-    if (settings && typeof settings.visitorInfoCardEnabled === 'boolean') {
-      return settings.visitorInfoCardEnabled
-    }
-    return true
-  })
+  const visitorInfoCardEnabled = computed<boolean>(() => readThemeBoolean('visitorInfoCardEnabled', true))
 
-  const hideAdminEntryWhenLoggedOut = computed<boolean>(() => {
-    const settings = publicSettings.value?.theme_settings
-    if (settings && typeof settings.hideAdminEntryWhenLoggedOut === 'boolean') {
-      return settings.hideAdminEntryWhenLoggedOut
-    }
-    return false
-  })
+  const hideAdminEntryWhenLoggedOut = computed<boolean>(() => readThemeBoolean('hideAdminEntryWhenLoggedOut', false))
 
-  const disablePageAnimation = computed<boolean>(() => {
-    const settings = publicSettings.value?.theme_settings
-    if (settings && typeof settings.disablePageAnimation === 'boolean') {
-      return settings.disablePageAnimation
-    }
-    return false
-  })
+  const disablePageAnimation = computed<boolean>(() => readThemeBoolean('disablePageAnimation', false))
 
-  const introAnimationEnabled = computed<boolean>(() => {
-    const settings = publicSettings.value?.theme_settings
-    if (settings && typeof settings.introAnimationEnabled === 'boolean') {
-      return settings.introAnimationEnabled
-    }
-    return false
-  })
+  const introAnimationEnabled = computed<boolean>(() => readThemeBoolean('introAnimationEnabled', false))
 
-  const regionalTelemetryEnabled = computed<boolean>(() => {
-    const settings = publicSettings.value?.theme_settings
-    if (settings && typeof settings.regionalTelemetryEnabled === 'boolean') {
-      return settings.regionalTelemetryEnabled
-    }
-    return true
-  })
-
-  const readThemeBoolean = (key: string, fallback: boolean): boolean => {
-    const value = publicSettings.value?.theme_settings?.[key]
-    return typeof value === 'boolean' ? value : fallback
-  }
+  const regionalTelemetryEnabled = computed<boolean>(() => readThemeBoolean('regionalTelemetryEnabled', true))
 
   const extendedTelemetryEnabled = computed(() => readThemeBoolean('extendedTelemetryEnabled', true))
   const extendedTelemetryConnectionsEnabled = computed(() => readThemeBoolean('extendedTelemetryConnectionsEnabled', true))
@@ -466,28 +488,21 @@ const useAppStore = defineStore('app', () => {
   const extendedTelemetryGpuTemperatureEnabled = computed(() => readThemeBoolean('extendedTelemetryGpuTemperatureEnabled', true))
 
   const nodeCardDensity = computed<NodeCardDensity>(() => {
-    const density = publicSettings.value?.theme_settings?.nodeCardDensity
-    return density === 'comfortable' ? 'comfortable' : 'compact'
+    return readThemeSelect('nodeCardDensity') === 'comfortable' ? 'comfortable' : 'compact'
   })
 
   const nodeCardCurrency = computed<CurrencyCode>(() => {
-    const value = publicSettings.value?.theme_settings?.nodeCardCurrency
-    return normalizeCurrency(typeof value === 'string' ? value : 'CNY')
+    const value = readThemeSelect('nodeCardCurrency')
+    return normalizeCurrency(value ?? 'CNY')
   })
 
   // 计算属性：ICP 备案配置
-  const icpEnabled = computed<boolean>(() => {
-    const settings = publicSettings.value?.theme_settings
-    if (settings && typeof settings.icpEnabled === 'boolean') {
-      return settings.icpEnabled
-    }
-    return false
-  })
+  const icpEnabled = computed<boolean>(() => readThemeBoolean('icpEnabled', false))
 
   const icpNumber = computed<string>(() => {
     const settings = publicSettings.value?.theme_settings
     if (settings && typeof settings.icpNumber === 'string') {
-      return settings.icpNumber
+      return settings.icpNumber.trim()
     }
     return ''
   })
@@ -495,18 +510,12 @@ const useAppStore = defineStore('app', () => {
   const icpUrl = computed<string>(() => sanitizeSafeUrl(readThemeString('icpUrl', 'https://beian.miit.gov.cn/'), 'https://beian.miit.gov.cn/'))
 
   // 计算属性：公安备案配置
-  const policeEnabled = computed<boolean>(() => {
-    const settings = publicSettings.value?.theme_settings
-    if (settings && typeof settings.policeEnabled === 'boolean') {
-      return settings.policeEnabled
-    }
-    return false
-  })
+  const policeEnabled = computed<boolean>(() => readThemeBoolean('policeEnabled', false))
 
   const policeNumber = computed<string>(() => {
     const settings = publicSettings.value?.theme_settings
     if (settings && typeof settings.policeNumber === 'string') {
-      return settings.policeNumber
+      return settings.policeNumber.trim()
     }
     return ''
   })
@@ -514,21 +523,12 @@ const useAppStore = defineStore('app', () => {
   const policeUrl = computed<string>(() => sanitizeSafeUrl(readThemeString('policeUrl', ''), ''))
 
   // 计算属性：自定义背景配置
-  const backgroundEnabled = computed<boolean>(() => {
-    const settings = publicSettings.value?.theme_settings
-    if (settings && typeof settings.backgroundEnabled === 'boolean') {
-      return settings.backgroundEnabled
-    }
-    return false
-  })
+  const backgroundEnabled = computed<boolean>(() => readThemeBoolean('backgroundEnabled', false))
 
   const backgroundType = computed<'image' | 'video'>(() => {
-    const settings = publicSettings.value?.theme_settings
-    if (settings && typeof settings.backgroundType === 'string') {
-      const type = settings.backgroundType
-      if (type === 'image' || type === 'video') {
-        return type
-      }
+    const type = readThemeSelect('backgroundType')
+    if (type === 'image' || type === 'video') {
+      return type
     }
     return 'image'
   })
@@ -539,12 +539,12 @@ const useAppStore = defineStore('app', () => {
 
   const backgroundBlur = computed<number>(() => {
     const raw = readThemeNumber('backgroundBlur', 0)
-    return raw >= 0 ? raw : 0
+    return raw >= 0 ? Math.min(64, raw) : 0
   })
 
   const backgroundOverlay = computed<number>(() => {
     const raw = readThemeNumber('backgroundOverlay', 0)
-    return raw >= -100 && raw <= 100 ? raw : 0
+    return raw >= -100 && raw <= 100 ? raw : Math.min(100, Math.max(-100, raw))
   })
 
   // 当 publicSettings 加载后，如果 localStorage 没有保存过视图模式或值为非法值，使用默认值
@@ -559,29 +559,29 @@ const useAppStore = defineStore('app', () => {
   }, { immediate: true })
 
   const defaultThemeMode = computed<ThemeMode>(() => {
-    const mode = publicSettings.value?.theme_settings?.defaultThemeMode
+    const mode = readThemeSelect('defaultThemeMode')
     if (mode === 'light' || mode === 'dark')
       return mode
     return 'system'
   })
 
   const defaultColorPalette = computed<ColorPalette>(() => {
-    const palette = publicSettings.value?.theme_settings?.defaultColorPalette
+    const palette = readThemeSelect('defaultColorPalette')
     return isValidColorPalette(palette) ? palette : 'emerald'
   })
 
   const defaultUiStyle = computed<UiStyle>(() => {
-    const style = publicSettings.value?.theme_settings?.defaultUiStyle
+    const style = readThemeSelect('defaultUiStyle')
     return isValidUiStyle(style) ? style : 'observatory'
   })
 
   const defaultEditorialAccent = computed<EditorialAccent>(() => {
-    const accent = publicSettings.value?.theme_settings?.defaultEditorialAccent
+    const accent = readThemeSelect('defaultEditorialAccent')
     return isValidEditorialAccent(accent) ? accent : 'terracotta'
   })
 
   const defaultCursorStyle = computed<CursorStyle>(() => {
-    const style = publicSettings.value?.theme_settings?.defaultCursorStyle
+    const style = readThemeSelect('defaultCursorStyle')
     return isValidCursorStyle(style) ? style : 'halo'
   })
 
@@ -823,6 +823,16 @@ const useAppStore = defineStore('app', () => {
     brandFooterEyebrow,
     connectionError,
     homeScrollPosition,
+    nodeSearchQuery,
+    nodeStatusFilter,
+    nodeRegionFilter,
+    nodeTagFilter,
+    nodeSortKey,
+    nodeSortOrder,
+    nodeShowHidden,
+    serverVersion,
+    resetNodeFilters,
+    loadServerVersion,
     updateThemeMode,
     updateColorPalette,
     updateUiStyle,

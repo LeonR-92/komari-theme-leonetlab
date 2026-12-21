@@ -138,3 +138,13 @@ export function getLossToneClass(loss: number): string {
     return 'bg-yellow-400/90'
   return 'bg-rose-500/80'
 }
+
+export const pingTaskWeightCacheState: {
+  map: Map<number, number>
+  expiresAt: number
+  inFlight: Promise<Map<number, number>> | null
+} = {
+  map: new Map<number, number>(),
+  expiresAt: 0,
+  inFlight: null,
+}

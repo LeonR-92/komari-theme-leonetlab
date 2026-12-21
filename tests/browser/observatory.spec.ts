@@ -1,7 +1,11 @@
 import type { Page } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
 
-const introSessionKey = 'komari-observatory:intro:1.7.0'
+const themeManifest = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../komari-theme.json'), 'utf8')) as { version: string }
+const introSessionKey = `komari-observatory:intro:${themeManifest.version}`
+const bootRecoveryKey = `komari-observatory:boot-recovery:${themeManifest.version}`
 const introEnabledCacheKey = 'komari-observatory:intro-enabled:v1'
 
 async function emulateStandaloneDisplayMode(page: Page) {
@@ -72,12 +76,12 @@ test('recovers once when the desktop entry asset is replaced by stale HTML', asy
   await expect(page.getByText('Tokyo Fixture', { exact: true }).first()).toBeVisible({ timeout: 15_000 })
   expect(entryRequests).toBeGreaterThanOrEqual(2)
   await expect(page.locator('#lnl-boot-fallback')).toHaveCount(0)
-  await expect.poll(() => page.evaluate(() => ({
-    attempt: sessionStorage.getItem('komari-observatory:boot-recovery:1.7.0'),
+  await expect.poll(() => page.evaluate(key => ({
+    attempt: sessionStorage.getItem(key),
     cacheDeletes: Number(sessionStorage.getItem('__lnl_boot_cache_deletes') || 0),
     recoveryQuery: new URL(location.href).searchParams.has('__komari_boot_recovery'),
     unregisters: Number(sessionStorage.getItem('__lnl_boot_unregisters') || 0),
-  }))).toEqual({ attempt: null, cacheDeletes: 0, recoveryQuery: false, unregisters: 0 })
+  }), bootRecoveryKey)).toEqual({ attempt: null, cacheDeletes: 0, recoveryQuery: false, unregisters: 0 })
 })
 
 test('applies compact, standard and hidden managed homepage layouts', async ({ page }, testInfo) => {
@@ -106,7 +110,8 @@ test('applies compact, standard and hidden managed homepage layouts', async ({ p
   layout = 'hidden'
   await page.reload()
   await expect(hero).toHaveClass(/is-hidden/)
-  await expect(hero.locator('h1')).toHaveCount(0)
+  await expect(hero.locator('.lnl-dashboard-copy')).toHaveCount(0)
+  await expect(hero.locator('h1')).toHaveClass(/sr-only/)
   await expect(hero.locator('.lnl-dashboard-status')).toBeVisible()
 })
 
@@ -333,7 +338,7 @@ test('keeps native cursor mode free of pointer tracking listeners', async ({ pag
 test('synchronizes and persists the billing display period', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium-desktop', 'One desktop engine covers the shared billing preference.')
   await page.goto('/')
-  await expect(page.getByText('Tokyo Fixture', { exact: true })).toBeVisible()
+  await expect(page.getByText('Tokyo Fixture', { exact: true }).first()).toBeVisible()
   const triggers = page.locator('.lnl-billing-trigger')
   const annualTrigger = page.locator('.node-card').filter({ hasText: 'Tokyo Fixture' }).locator('.lnl-billing-trigger')
   await expect(triggers.first()).toContainText('月付')
@@ -388,7 +393,7 @@ test('synchronizes and persists the billing display period', async ({ page }, te
   await page.getByRole('menuitemradio', { name: /年付/ }).click()
   await expect(annualTrigger).toContainText('$119')
   await page.reload()
-  await expect(page.getByText('Tokyo Fixture', { exact: true })).toBeVisible()
+  await expect(page.getByText('Tokyo Fixture', { exact: true }).first()).toBeVisible()
   const reloadedAnnualTrigger = page.locator('.node-card').filter({ hasText: 'Tokyo Fixture' }).locator('.lnl-billing-trigger')
   await expect(reloadedAnnualTrigger).toContainText('年付')
   await expect(reloadedAnnualTrigger).toContainText('$119')
@@ -899,7 +904,7 @@ test('recovers a direct detail page after the initial node request fails', async
 
 test('supports keyboard search, FLIP reordering, and Ping details', async ({ page }) => {
   await page.goto('/')
-  await expect(page.getByText('Tokyo Fixture', { exact: true })).toBeVisible()
+  await expect(page.getByText('Tokyo Fixture', { exact: true }).first()).toBeVisible()
 
   const searchToggle = page.locator('button[aria-controls="node-search"]')
   await searchToggle.focus()
@@ -946,7 +951,7 @@ test('settles an active theme transition when reduced motion changes at runtime'
   })
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.goto('/')
-  await expect(page.getByText('Tokyo Fixture', { exact: true })).toBeVisible()
+  await expect(page.getByText('Tokyo Fixture', { exact: true }).first()).toBeVisible()
 
   const appearanceToggle = page.locator('[data-action="toggleAppearance"]')
   await appearanceToggle.click()
@@ -1065,7 +1070,7 @@ test('uses the lightweight circular fallback when View Transitions are unavailab
   })
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.goto('/')
-  await expect(page.getByText('Tokyo Fixture', { exact: true })).toBeVisible()
+  await expect(page.getByText('Tokyo Fixture', { exact: true }).first()).toBeVisible()
 
   const button = page.locator('[data-action="toggleAppearance"]')
   const rect = await button.boundingBox()

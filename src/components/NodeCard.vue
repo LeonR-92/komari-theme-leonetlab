@@ -8,13 +8,15 @@ import { CardX } from '@/components/ui/card-x'
 import { DataTooltip } from '@/components/ui/data-tooltip'
 import { useBackgroundSurface } from '@/composables/useBackgroundSurface'
 import { useFinanceRates } from '@/composables/useFinanceRates'
+import { useMotionPreference } from '@/composables/useMotionPreference'
 import { useNodePingDisplay } from '@/composables/useNodePingDisplay'
 import { useAppStore } from '@/stores/app'
 import { formatNodeRecurringCost, formatRecurringCostTooltip, resolveCurrency } from '@/utils/financeHelper'
-import { formatBytesPerSecondWithConfig, formatBytesWithConfig, formatDateTime, formatTrafficCycleLabel, formatUptimeWithFormat, getStatus } from '@/utils/helper'
+import { computeTrafficBurnForecast, computeTrafficCycleProgress, formatBytesPerSecondWithConfig, formatBytesWithConfig, formatDateTime, formatTrafficCycleCountdown, formatTrafficCycleLabel, formatTrafficCycleShortBadge, formatTrafficLimitPolicy, formatUptimeWithFormat, getStatus } from '@/utils/helper'
 import { getOSImage, getOSName } from '@/utils/osImageHelper'
 import { getRegionDisplayName, getRegionFlagUrl } from '@/utils/regionHelper'
 import { parseTags } from '@/utils/tagHelper'
+import { useVisibleMinuteClock } from '@/utils/visibleMinuteClock'
 
 const props = defineProps<{ node: NodeData }>()
 
@@ -24,7 +26,9 @@ const emit = defineEmits<{
 }>()
 
 const appStore = useAppStore()
+const minuteClock = useVisibleMinuteClock()
 const { pickSurfaceClass } = useBackgroundSurface()
+const { motionReduced } = useMotionPreference()
 const { rates: exchangeRates, conversionAvailable, ensureFinanceRates } = useFinanceRates()
 
 const METRIC_WHITESPACE_PATTERN = /\s+/g
@@ -43,7 +47,20 @@ const trafficCycleLabel = computed(() => formatTrafficCycleLabel(
   props.node.traffic_cycle_start,
   props.node.traffic_cycle_end,
   props.node.traffic_calibrated,
+  props.node.traffic_timezone || appStore.publicSettings?.traffic_default_timezone,
+  props.node.traffic_fixed_days,
 ))
+const trafficCycleBadge = computed(() => formatTrafficCycleShortBadge(props.node.traffic_cycle_mode))
+const trafficLimitPolicy = computed(() => formatTrafficLimitPolicy(props.node.traffic_limit_type))
+const trafficCycleCountdown = computed(() => formatTrafficCycleCountdown(props.node.traffic_cycle_end, minuteClock.value))
+const trafficCycleProgress = computed(() => computeTrafficCycleProgress(props.node.traffic_cycle_start, props.node.traffic_cycle_end, minuteClock.value))
+
+function toggleTagFilter(tag: string) {
+  appStore.nodeTagFilter = appStore.nodeTagFilter === tag ? '' : tag
+}
+const liveGpuDetails = computed(() => props.node.gpu_detailed_info ?? [])
+const liveGpuCount = computed(() => props.node.gpu_count || liveGpuDetails.value.length)
+const publicRemarkText = computed(() => props.node.public_remark?.trim() ?? '')
 const liveStateLabel = computed(() => {
   if (!props.node.online)
     return '离线'
@@ -57,9 +74,13 @@ const liveStateTitle = computed(() => props.node.online && props.node.uptime > 0
   : liveStateLabel.value)
 
 const cpuStatus = computed(() => getStatus(props.node.cpu ?? 0))
-const memPercentage = computed(() => (props.node.ram ?? 0) / (props.node.mem_total || 1) * 100)
+const memPercentage = computed(() => props.node.mem_total > 0
+  ? Math.min(100, Math.max(0, (props.node.ram ?? 0) / props.node.mem_total * 100))
+  : 0)
 const memStatus = computed(() => getStatus(memPercentage.value))
-const diskPercentage = computed(() => (props.node.disk ?? 0) / (props.node.disk_total || 1) * 100)
+const diskPercentage = computed(() => props.node.disk_total > 0
+  ? Math.min(100, Math.max(0, (props.node.disk ?? 0) / props.node.disk_total * 100))
+  : 0)
 const diskStatus = computed(() => getStatus(diskPercentage.value))
 
 const {
@@ -95,6 +116,16 @@ const trafficUsedPercentage = computed(() => {
       break
   }
   return Math.min((used / props.node.traffic_limit) * 100, 100)
+})
+const trafficForecast = computed(() => computeTrafficBurnForecast(trafficUsedPercentage.value, trafficCycleProgress.value))
+const trafficGaugeStatus = computed(() => {
+  if (!showTrafficProgress(props.node))
+    return 'info'
+  if (trafficUsedPercentage.value >= 95)
+    return 'error'
+  if (trafficUsedPercentage.value >= 80)
+    return 'warning'
+  return 'info'
 })
 
 const trafficUsed = computed(() => {
@@ -141,7 +172,7 @@ const recurringCost = computed(() => formatNodeRecurringCost(
   conversionAvailable.value,
 ))
 const financeTooltip = computed(() => {
-  const expiry = props.node.expired_at ? ` · 到期 ${expiredDate.value}` : ''
+  const expiry = expiredDate.value !== '-' ? ` · 到期 ${expiredDate.value}` : ''
   return `${formatRecurringCostTooltip(recurringCost.value, appStore.billingDisplayPeriod)}${expiry}`
 })
 
@@ -170,6 +201,7 @@ function openPingDialog() {
     hoverable
     role="link"
     tabindex="0"
+    :aria-label="`${props.node.name} 节点详情`"
     :size="appStore.nodeCardDensity === 'compact' ? 'small' : 'medium'"
     class="node-card h-full w-full cursor-pointer"
     header-class="lnl-node-card-header"
@@ -177,12 +209,12 @@ function openPingDialog() {
     :class="[
       pickSurfaceClass('', 'backdrop-blur-sm'),
       appStore.nodeCardDensity === 'compact' && 'is-compact',
-      appStore.disablePageAnimation && 'is-motion-reduced',
+      motionReduced && 'is-motion-reduced',
       !props.node.online && 'is-offline',
     ]"
     @click="emit('click')"
-    @keydown.enter="emit('click')"
-    @keydown.space.prevent="emit('click')"
+    @keydown.enter.self="emit('click')"
+    @keydown.space.prevent.self="emit('click')"
   >
     <template #header>
       <div class="lnl-node-identity">
@@ -192,6 +224,22 @@ function openPingDialog() {
         <div class="lnl-node-title" :title="props.node.name">
           {{ props.node.name }}
         </div>
+        <DataTooltip
+          v-if="publicRemarkText"
+          portal
+          placement="top"
+          content-class="max-w-[240px] px-2.5 py-1.5 text-xs leading-relaxed"
+          :content="publicRemarkText"
+        >
+          <button
+            type="button"
+            class="lnl-node-remark-btn"
+            :aria-label="`${props.node.name} 节点备注`"
+            @click.stop
+          >
+            <Icon icon="tabler:info-circle" :width="13" :height="13" />
+          </button>
+        </DataTooltip>
         <span class="lnl-node-live-state" :title="liveStateTitle">{{ liveStateLabel }}</span>
       </div>
     </template>
@@ -212,7 +260,45 @@ function openPingDialog() {
       <div class="lnl-node-flow">
         <section class="lnl-node-resource-frame" aria-label="资源状态">
           <div class="lnl-node-section-head">
-            <span>资源状态</span>
+            <span class="flex items-center gap-1.5 min-w-0">
+              <span>资源状态</span>
+              <DataTooltip
+                v-if="liveGpuCount > 0"
+                portal
+                placement="top"
+                content-class="!rounded-xl p-2.5 w-[min(18rem,calc(100vw-1rem))]"
+              >
+                <button
+                  type="button"
+                  class="lnl-node-gpu-pill"
+                  :aria-label="`查看 ${liveGpuCount} 个 GPU 状态`"
+                  @click.stop
+                >
+                  {{ liveGpuCount }} GPU · {{ Math.round((props.node.gpu ?? 0) * 10) / 10 }}%
+                </button>
+                <template #content>
+                  <div class="space-y-1.5 text-xs leading-snug">
+                    <div
+                      v-if="liveGpuDetails.length === 0"
+                      class="flex items-center justify-between gap-2"
+                    >
+                      <strong>{{ props.node.gpu_name || `${liveGpuCount} GPU` }}</strong>
+                      <span>{{ Math.round((props.node.gpu ?? 0) * 10) / 10 }}%</span>
+                    </div>
+                    <div
+                      v-for="(device, idx) in liveGpuDetails"
+                      :key="`${device.name}-${idx}`"
+                      class="flex flex-col gap-0.5 border-t border-border/50 pt-1 first:border-t-0 first:pt-0"
+                    >
+                      <strong class="truncate">{{ device.name || `GPU ${idx + 1}` }}</strong>
+                      <span class="text-[11px] text-muted-foreground">
+                        {{ Math.round(device.utilization * 10) / 10 }}% · {{ formatBytes(device.memory_used) }}/{{ formatBytes(device.memory_total) }} · {{ device.temperature }}°C
+                      </span>
+                    </div>
+                  </div>
+                </template>
+              </DataTooltip>
+            </span>
             <small>RESOURCE</small>
           </div>
           <div class="lnl-node-resource-grid">
@@ -254,7 +340,7 @@ function openPingDialog() {
               <div class="lnl-node-resource-copy">
                 <span>内存</span>
                 <strong>{{ memPercentage.toFixed(1) }}%</strong>
-                <DataTooltip placement="top" class="min-w-0" :content-class="[!props.node.swap && '!hidden']">
+                <DataTooltip portal placement="top" class="min-w-0" :disabled="!props.node.swap">
                   <small :title="formatMetricPair(props.node.ram ?? 0, props.node.mem_total ?? 0)">
                     {{ formatMetricPair(props.node.ram ?? 0, props.node.mem_total ?? 0) }}
                   </small>
@@ -293,7 +379,7 @@ function openPingDialog() {
             <article class="lnl-node-resource-cell">
               <span
                 class="lnl-node-gauge"
-                :class="[gaugeClass('info'), !showTrafficProgress(props.node) && 'is-unbounded']"
+                :class="[gaugeClass(trafficGaugeStatus), !showTrafficProgress(props.node) && 'is-unbounded']"
                 role="img"
                 :aria-label="showTrafficProgress(props.node) ? `月流量使用率 ${trafficUsedPercentage.toFixed(1)}%` : '未设置流量上限'"
               >
@@ -304,15 +390,21 @@ function openPingDialog() {
                 <i><Icon icon="tabler:wave-sine" :width="16" :height="16" /></i>
               </span>
               <div class="lnl-node-resource-copy">
-                <span>流量</span>
+                <span class="flex items-center gap-1 min-w-0">
+                  <span>流量</span>
+                  <small v-if="trafficCycleBadge" class="lnl-node-cycle-mini">{{ trafficCycleBadge }}</small>
+                  <small v-if="props.node.traffic_calibrated" class="lnl-node-cycle-mini is-calibrated">已校准</small>
+                </span>
                 <strong>{{ showTrafficProgress(props.node) ? `${trafficUsedPercentage.toFixed(1)}%` : '不限额' }}</strong>
-                <DataTooltip placement="top" class="min-w-0">
+                <DataTooltip portal placement="top" class="min-w-0">
                   <small :title="trafficDisplay">{{ trafficDisplay }}</small>
                   <template #content>
                     <div class="grid gap-1 whitespace-nowrap">
                       <span class="flex items-center gap-1"><Icon icon="tabler:chevron-up" :width="12" />{{ formatBytes(props.node.net_total_up ?? 0) }}</span>
                       <span class="flex items-center gap-1"><Icon icon="tabler:chevron-down" :width="12" />{{ formatBytes(props.node.net_total_down ?? 0) }}</span>
-                      <span v-if="trafficCycleLabel" class="border-t border-border/60 pt-1 text-[10px] text-muted-foreground">{{ trafficCycleLabel }}</span>
+                      <span class="border-t border-border/60 pt-1 text-[10px] text-muted-foreground">计费策略：{{ trafficLimitPolicy }}<template v-if="trafficCycleCountdown"> · {{ trafficCycleCountdown }}</template></span>
+                      <span v-if="trafficCycleLabel" class="text-[10px] text-muted-foreground">{{ trafficCycleLabel }}</span>
+                      <span v-if="trafficForecast" class="text-[10px]" :class="trafficForecast.level === 'danger' ? 'text-red-500' : trafficForecast.level === 'warn' ? 'text-amber-500' : 'text-muted-foreground'">{{ trafficForecast.label }}</span>
                     </div>
                   </template>
                 </DataTooltip>
@@ -348,7 +440,7 @@ function openPingDialog() {
               </div>
               <div
                 class="lnl-node-lifecycle-item lnl-node-finance"
-                :data-finance-state="props.node.price === 0 ? 'missing' : props.node.price < 0 ? 'free' : 'paid'"
+                :data-finance-state="recurringCost.state"
               >
                 <BillingPeriodPicker
                   :text="recurringCost.text"
@@ -375,6 +467,8 @@ function openPingDialog() {
                   <DataTooltip
                     v-for="bar in latencyRenderBars"
                     :key="bar.key"
+                    portal
+                    touch-mode="ignore"
                     placement="top"
                     :content="bar.tooltip"
                     class="block h-full min-w-0 w-full"
@@ -395,6 +489,8 @@ function openPingDialog() {
                   <DataTooltip
                     v-for="bar in lossRenderBars"
                     :key="bar.key"
+                    portal
+                    touch-mode="ignore"
                     placement="top"
                     :content="bar.tooltip"
                     class="block h-full min-w-0 w-full"
@@ -407,10 +503,28 @@ function openPingDialog() {
           </div>
         </section>
 
-        <div v-if="customTags.length > 0" class="lnl-node-tags">
-          <Badge v-for="(tag, index) in customTags" :key="index" variant="outline">
-            {{ tag }}
+        <div class="lnl-node-tags">
+          <Badge v-if="appStore.isLoggedIn && props.node.hidden" variant="outline" class="border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400">
+            已隐藏
           </Badge>
+          <Badge v-if="props.node.auto_renewal" variant="outline" class="border-emerald-500/35 bg-emerald-500/8 text-emerald-700 dark:text-emerald-300">
+            自动续费
+          </Badge>
+          <button
+            v-for="(tag, index) in customTags"
+            :key="`${tag}-${index}`"
+            type="button"
+            class="lnl-node-tag-btn"
+            :class="{ 'is-active': appStore.nodeTagFilter === tag }"
+            @click.stop="toggleTagFilter(tag)"
+          >
+            {{ tag }}
+          </button>
+          <template v-if="!customTags.length && !props.node.auto_renewal && !(appStore.isLoggedIn && props.node.hidden)">
+            <span v-if="props.node.virtualization?.trim()" class="lnl-node-tag-meta">{{ props.node.virtualization.trim().toUpperCase() }}</span>
+            <span v-if="props.node.arch?.trim()" class="lnl-node-tag-meta">{{ props.node.arch.trim() }}</span>
+            <span v-if="!props.node.virtualization?.trim() && !props.node.arch?.trim()" class="lnl-node-tag-meta">{{ props.node.expired_at ? '周期计费' : '常规节点' }}</span>
+          </template>
         </div>
       </div>
     </template>
@@ -420,6 +534,9 @@ function openPingDialog() {
 <style scoped>
 .node-card {
   position: relative;
+  display: flex;
+  height: 100%;
+  flex-direction: column;
   isolation: isolate;
   overflow: hidden;
   container-type: inline-size;
@@ -459,8 +576,37 @@ function openPingDialog() {
   }
 }
 
+.lnl-node-resource-cell,
+.lnl-node-lifecycle-item {
+  transition: border-color var(--lnl-motion-fast) var(--lnl-ease-out);
+}
+
+.lnl-node-tag-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 10px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition:
+    color 140ms var(--lnl-ease-out),
+    border-color 140ms var(--lnl-ease-out),
+    background-color 140ms var(--lnl-ease-out);
+}
+
+.lnl-node-tag-btn:hover,
+.lnl-node-tag-btn.is-active {
+  border-color: color-mix(in srgb, var(--lnl-green) 48%, var(--border));
+  background: color-mix(in srgb, var(--lnl-green) 11%, transparent);
+  color: var(--lnl-green);
+}
+
 @media (hover: none), (pointer: coarse) {
-  .node-card:active {
+  .node-card:active:not(:has(button:active)) {
     transform: scale(0.992);
   }
 }
@@ -471,7 +617,16 @@ function openPingDialog() {
 }
 
 :deep(.lnl-node-card-content) {
+  display: flex;
+  flex: 1;
   min-width: 0;
+  flex-direction: column;
+}
+
+.lnl-node-flow {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
 }
 
 .lnl-node-identity,
@@ -524,8 +679,8 @@ function openPingDialog() {
 
 @keyframes lnl-node-dot-breathe {
   50% {
-    opacity: 0.62;
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--success) 14%, transparent);
+    opacity: 0.56;
+    transform: scale(0.84);
   }
 }
 
@@ -602,6 +757,103 @@ function openPingDialog() {
   letter-spacing: 0.04em;
 }
 
+.lnl-node-remark-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border: 1px solid color-mix(in srgb, var(--lnl-line) 75%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--lnl-surface-raised) 70%, transparent);
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition:
+    color 140ms ease,
+    border-color 140ms ease,
+    transform 120ms var(--lnl-ease-out);
+}
+
+.lnl-node-remark-btn::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lnl-node-remark-btn:hover {
+    color: var(--lnl-green);
+    border-color: color-mix(in srgb, var(--lnl-green) 40%, var(--lnl-line));
+  }
+}
+
+.lnl-node-remark-btn:active {
+  transform: scale(0.94);
+}
+
+.lnl-node-remark-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--lnl-green) 46%, transparent);
+  outline-offset: 1px;
+}
+
+.lnl-node-gpu-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 18px;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--lnl-green) 26%, var(--lnl-line));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--lnl-green) 9%, transparent);
+  color: var(--lnl-green);
+  font: 600 9.5px/16px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    transform 120ms var(--lnl-ease-out);
+}
+
+.lnl-node-gpu-pill::after {
+  content: '';
+  position: absolute;
+  inset: -6px -4px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lnl-node-gpu-pill:hover {
+    border-color: color-mix(in srgb, var(--lnl-green) 46%, var(--lnl-line));
+    background: color-mix(in srgb, var(--lnl-green) 15%, transparent);
+  }
+}
+
+.lnl-node-gpu-pill:active {
+  transform: scale(0.95);
+}
+
+.lnl-node-gpu-pill:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--lnl-green) 46%, transparent);
+  outline-offset: 1px;
+}
+
+.lnl-node-cycle-mini {
+  flex: none;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, var(--lnl-line) 70%, transparent);
+  border-radius: 4px;
+  font: 600 9px/12px var(--font-sans);
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.lnl-node-cycle-mini.is-calibrated {
+  border-color: color-mix(in srgb, var(--lnl-green) 32%, var(--lnl-line));
+  color: var(--lnl-green);
+}
+
 .lnl-node-resource-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -660,7 +912,9 @@ function openPingDialog() {
   stroke-dasharray: 100;
   stroke-dashoffset: 100;
   stroke-linecap: round;
-  transition: stroke-dashoffset 520ms var(--lnl-ease-emphasis);
+  transition:
+    stroke-dashoffset 520ms var(--lnl-ease-emphasis),
+    stroke-opacity 180ms ease;
 }
 
 .lnl-node-gauge::after {
@@ -724,6 +978,9 @@ function openPingDialog() {
 }
 
 .lnl-node-resource-copy > span {
+  display: flex;
+  align-items: center;
+  min-height: 16px;
   color: var(--muted-foreground);
   font-size: 11px;
   line-height: 1.25;
@@ -743,7 +1000,9 @@ function openPingDialog() {
   min-width: 0;
   overflow: hidden;
   color: var(--muted-foreground);
-  font: 10px/1.35 var(--font-mono);
+  font: 10px/1.35 var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -806,7 +1065,8 @@ function openPingDialog() {
 
 .lnl-node-offline-mask span {
   color: var(--muted-foreground);
-  font: 10px/1.3 var(--font-mono);
+  font: 10px/1.3 var(--font-num);
+  font-variant-numeric: tabular-nums;
 }
 
 .lnl-node-lifecycle-rail {
@@ -852,7 +1112,9 @@ function openPingDialog() {
 .lnl-node-lifecycle-item > strong {
   min-width: 0;
   overflow: hidden;
-  font: 600 11px/1.35 var(--font-mono);
+  font: 600 11px/1.35 var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -921,14 +1183,24 @@ function openPingDialog() {
     transform var(--lnl-motion-fast) var(--lnl-ease-out);
 }
 
-.lnl-node-quality button:hover,
 .lnl-node-quality button:focus-visible {
   border-color: color-mix(in srgb, var(--lnl-green) 42%, var(--lnl-line));
   background: color-mix(in srgb, var(--lnl-green) 6%, var(--card));
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .lnl-node-quality button:hover {
+    border-color: color-mix(in srgb, var(--lnl-green) 42%, var(--lnl-line));
+    background: color-mix(in srgb, var(--lnl-green) 6%, var(--card));
+  }
+}
+
 .lnl-node-quality button:active {
   transform: scale(0.985);
+}
+
+.node-card:active:not(:has(button:active)) {
+  transform: scale(0.992);
 }
 
 .lnl-node-quality button > span {
@@ -947,7 +1219,9 @@ function openPingDialog() {
 
 .lnl-node-quality button > span b {
   overflow: hidden;
-  font: 600 11px/1 var(--font-mono);
+  font: 600 11px/1 var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -971,14 +1245,30 @@ function openPingDialog() {
   transition: transform var(--lnl-motion-fast) var(--lnl-ease-out);
 }
 
-.lnl-node-quality :deep([data-node-ping-bar]:hover) {
-  transform: scaleY(1.35);
+@media (hover: hover) and (pointer: fine) {
+  .lnl-node-quality :deep([data-node-ping-bar]:hover) {
+    transform: scaleY(1.35);
+  }
 }
 
 .lnl-node-tags {
   display: flex;
+  margin-top: auto;
+  min-height: 24px;
   flex-wrap: wrap;
+  align-items: center;
   gap: 5px;
+}
+
+.lnl-node-tag-meta {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px dashed color-mix(in srgb, var(--lnl-line) 74%, transparent);
+  border-radius: 999px;
+  color: var(--muted-foreground);
+  font: 500 10px/1.3 var(--font-num);
+  opacity: 0.78;
 }
 
 .lnl-node-tags :deep([data-slot='badge']) {

@@ -11,8 +11,8 @@ export interface NodePingHistoryPoint {
 }
 
 export interface NodePingStatsState {
-  avgLatency: number
-  avgLoss: number
+  avgLatency: number | null
+  avgLoss: number | null
   avgVolatility: number
   history: NodePingHistoryPoint[]
   hasData: boolean
@@ -46,13 +46,14 @@ interface SharedPingRecordsEntry {
 
 export const NODE_PING_BAR_COUNT = 10
 const FULL_LOSS_EPSILON = 1e-6
+const MIN_PING_HISTORY_SPAN_MS = 5 * 60_000
 const PING_RECORD_REFRESH_INTERVAL_MS = 15_000
 const sharedPingRecordsCache = new Map<number, SharedPingRecordsEntry>()
 
 function createEmptyStats(): NodePingStatsState {
   return {
-    avgLatency: 0,
-    avgLoss: 0,
+    avgLatency: null,
+    avgLoss: null,
     avgVolatility: 0,
     history: [],
     hasData: false,
@@ -148,11 +149,57 @@ async function loadSharedPingRecords(entry: SharedPingRecordsEntry, hours: numbe
   return entry.promise
 }
 
+let sharedPingPollingPaused = false
+let resumePingListenersAttached = false
+
+function triggerSharedPingCatchUp(): void {
+  if (sharedPingPollingPaused)
+    return
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+    return
+  const now = Date.now()
+  sharedPingRecordsCache.forEach((entry, hours) => {
+    if (entry.subscribers > 0 && now - entry.lastFetchedAt >= PING_RECORD_REFRESH_INTERVAL_MS) {
+      void loadSharedPingRecords(entry, hours).catch(() => {})
+    }
+  })
+}
+
+function syncSharedPingResumeListeners(): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined')
+    return
+  let totalSubscribers = 0
+  sharedPingRecordsCache.forEach((entry) => {
+    totalSubscribers += entry.subscribers
+  })
+  if (totalSubscribers > 0 && !resumePingListenersAttached) {
+    document.addEventListener('visibilitychange', triggerSharedPingCatchUp)
+    window.addEventListener('online', triggerSharedPingCatchUp)
+    resumePingListenersAttached = true
+  }
+  else if (totalSubscribers === 0 && resumePingListenersAttached) {
+    document.removeEventListener('visibilitychange', triggerSharedPingCatchUp)
+    window.removeEventListener('online', triggerSharedPingCatchUp)
+    resumePingListenersAttached = false
+  }
+}
+
+export function setSharedPingPollingPaused(paused: boolean): void {
+  if (sharedPingPollingPaused === paused)
+    return
+  sharedPingPollingPaused = paused
+  if (!paused) {
+    triggerSharedPingCatchUp()
+  }
+}
+
 function startSharedPingRecordsRefresh(entry: SharedPingRecordsEntry, hours: number): void {
   if (entry.refreshTimer)
     return
 
   entry.refreshTimer = setInterval(() => {
+    if (sharedPingPollingPaused)
+      return
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden')
       return
     void loadSharedPingRecords(entry, hours).catch(() => {})
@@ -167,10 +214,23 @@ function stopSharedPingRecordsRefresh(entry: SharedPingRecordsEntry): void {
   entry.refreshTimer = null
 }
 
+const SHARED_PING_IDLE_EVICT_MS = 60_000
+const sharedPingEvictTimers = new Map<number, ReturnType<typeof setTimeout>>()
+
+function clearSharedPingEvictTimer(hours: number): void {
+  const timer = sharedPingEvictTimers.get(hours)
+  if (!timer)
+    return
+  clearTimeout(timer)
+  sharedPingEvictTimers.delete(hours)
+}
+
 function retainSharedPingRecordsEntry(hours: number): () => void {
+  clearSharedPingEvictTimer(hours)
   const entry = getSharedPingRecordsEntry(hours)
   entry.subscribers += 1
   startSharedPingRecordsRefresh(entry, hours)
+  syncSharedPingResumeListeners()
 
   let released = false
   return () => {
@@ -179,8 +239,17 @@ function retainSharedPingRecordsEntry(hours: number): () => void {
 
     released = true
     entry.subscribers = Math.max(0, entry.subscribers - 1)
-    if (entry.subscribers === 0)
+    if (entry.subscribers === 0) {
       stopSharedPingRecordsRefresh(entry)
+      clearSharedPingEvictTimer(hours)
+      sharedPingEvictTimers.set(hours, setTimeout(() => {
+        sharedPingEvictTimers.delete(hours)
+        if (entry.subscribers === 0 && !entry.promise) {
+          sharedPingRecordsCache.delete(hours)
+        }
+      }, SHARED_PING_IDLE_EVICT_MS))
+    }
+    syncSharedPingResumeListeners()
   }
 }
 
@@ -204,9 +273,9 @@ function buildPingHistory(records: PingRecord[], hours = 1): NodePingHistoryPoin
   const effectiveEnd = (now > lastTime && now - lastTime > 60_000 && now - lastTime < windowMs)
     ? now
     : lastTime
-  // 避免单样本或仅几分钟数据时把首尾跨度切出毫秒级伪桶（导致 endTime < startTime 或假 N/A）
-  const effectiveStart = (effectiveEnd - firstTime < windowMs)
-    ? effectiveEnd - windowMs
+  // 仅在单样本或不足 5 分钟数据时保底最小跨度，避免把 10–15 分钟的多节点/高频数据硬拉满整窗产生大量假 N/A 格
+  const effectiveStart = (effectiveEnd - firstTime < MIN_PING_HISTORY_SPAN_MS)
+    ? effectiveEnd - MIN_PING_HISTORY_SPAN_MS
     : firstTime
   // Emerald's card language is a stable ten-cell quality rail. Keep ten
   // buckets even for sparse intervals so the visual scale never collapses.
@@ -292,10 +361,10 @@ function buildStats(records: PingRecord[], hours = 1): NodePingStatsState {
     .map(point => point.loss)
     .filter(isFiniteNumber)
 
-  // 按实际样本加权，避免不同采样间隔的探针被错误地等权平均。
+  // 按实际样本加权，避免不同采样间隔的探针被错误地等权平均；100% 丢包或无有效延迟时保留 null。
   const combinedSummary = summarizePingSamples(filteredRecords.map(record => record.value))
-  const avgLatency = combinedSummary.latency ?? average(historyLatencyValues)
-  const avgLoss = combinedSummary.loss ?? average(historyLossValues)
+  const avgLatency = combinedSummary.latency ?? (historyLatencyValues.length ? average(historyLatencyValues) : null)
+  const avgLoss = combinedSummary.loss ?? (historyLossValues.length ? average(historyLossValues) : null)
   const avgVolatility = average(volatilityValues)
   const hasData = history.length > 0 || filteredRecords.length > 0
 
@@ -316,13 +385,24 @@ export function useNodePingStats(
   },
 ) {
   const loading = ref(false)
-  const error = ref<string | null>(null)
+  const localError = ref<string | null>(null)
 
   const resolved = computed(() => ({
     uuid: toValue(uuid),
     hours: Math.max(1, Math.floor(toValue(options?.hours) ?? 24)),
     enabled: toValue(options?.enabled) ?? true,
   }))
+
+  // 共享刷新恢复后 entry.error 自动清空，避免单张卡片永久滞留「加载失败」
+  const error = computed<string | null>(() => {
+    const { uuid: nodeUuid, hours, enabled } = resolved.value
+    if (!enabled || !nodeUuid.trim())
+      return null
+    const entry = getSharedPingRecordsEntry(hours)
+    if (entry.data.value)
+      return entry.error.value ?? null
+    return entry.error.value ?? localError.value ?? null
+  })
 
   let activeHours: number | null = null
   let releaseSharedRecords: (() => void) | null = null
@@ -382,7 +462,7 @@ export function useNodePingStats(
       if (!enabled || !nodeUuid.trim()) {
         syncSharedRecordsSubscription(null)
         loading.value = false
-        error.value = null
+        localError.value = null
         return
       }
 
@@ -393,20 +473,20 @@ export function useNodePingStats(
 
       if (!shouldLoadRecords) {
         loading.value = false
-        error.value = null
+        localError.value = null
         return
       }
 
       const shouldShowLoading = !entry.data.value
       loading.value = shouldShowLoading
-      error.value = null
+      localError.value = null
 
       try {
         await loadSharedPingRecords(entry, hours)
       }
       catch (err) {
         if (!cancelled && shouldShowLoading)
-          error.value = err instanceof Error ? err.message : '获取 Ping 历史失败'
+          localError.value = err instanceof Error ? err.message : '获取 Ping 历史失败'
       }
       finally {
         if (!cancelled)

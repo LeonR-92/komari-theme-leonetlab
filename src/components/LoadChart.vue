@@ -13,11 +13,16 @@ import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useBackgroundSurface } from '@/composables/useBackgroundSurface'
 import { useMotionPreference } from '@/composables/useMotionPreference'
-import { EDITORIAL_ACCENT_COLORS, useAppStore } from '@/stores/app'
+import { EDITORIAL_ACCENT_COLORS, EDITORIAL_THEME_COLORS, useAppStore } from '@/stores/app'
 import { useNodesStore } from '@/stores/nodes'
 import { alignGpuHistorySeries, GPU_HISTORY_FALLBACK_MAX_HOURS } from '@/utils/gpuHistory'
-import { formatBytes, formatBytesSplit } from '@/utils/helper'
-import { isMetricCapabilityUnavailable, listAvailableMetricDefinitions } from '@/utils/metricCapabilities'
+import { escapeHtmlText, formatBytes, formatBytesSplit } from '@/utils/helper'
+import {
+  isGpuHistoryUnsupportedForSession,
+  isMetricCapabilityUnavailable,
+  listAvailableMetricDefinitions,
+  markGpuHistoryUnsupportedForSession,
+} from '@/utils/metricCapabilities'
 import { isMobileLike } from '@/utils/mobilePerf'
 import {
   computeBinaryByteAxis,
@@ -37,20 +42,24 @@ const props = defineProps<{
 }>()
 
 const appStore = useAppStore()
-const { pickSurfaceClass } = useBackgroundSurface()
+const { hasCustomBackground, pickSurfaceClass } = useBackgroundSurface()
 const { motionReduced } = useMotionPreference()
 const nodesStore = useNodesStore()
 const documentVisibility = useDocumentVisibility()
 const compactCharts = useMediaQuery('(max-width: 640px)')
 
-// 未加载设置时沿用内置保留期；优先兼容新版 metric_retention_days，后台明确关闭或设为 0 时必须原样保留。
+// 未加载设置时沿用内置保留期；旧版 > 0 时优先旧版，Komari 1.6+/1.7+ 置 0 后迁移至 metric_retention_days 时回退新版天数。
 const maxRecordPreserveTime = computed(() => {
   const legacy = appStore.publicSettings?.record_preserve_time
-  if (typeof legacy === 'number' && Number.isFinite(legacy))
-    return Math.max(0, legacy)
   const unifiedDays = appStore.publicSettings?.metric_retention_days
-  if (typeof unifiedDays === 'number' && Number.isFinite(unifiedDays))
-    return Math.max(0, Math.round(unifiedDays * 24))
+  const legacyHours = typeof legacy === 'number' && Number.isFinite(legacy) ? Math.max(0, legacy) : null
+  const unifiedHours = typeof unifiedDays === 'number' && Number.isFinite(unifiedDays) ? Math.max(0, Math.round(unifiedDays * 24)) : null
+  if (legacyHours !== null && legacyHours > 0)
+    return legacyHours
+  if (unifiedHours !== null && unifiedHours > 0)
+    return unifiedHours
+  if (legacyHours === 0 || unifiedHours === 0)
+    return 0
   return 720
 })
 const historyRecordsEnabled = computed(() => appStore.publicSettings?.record_enabled !== false
@@ -66,7 +75,7 @@ const isDark = computed(() => appStore.isDark)
 const chartColors = computed(() => {
   if (appStore.isEditorial) {
     const mode = isDark.value ? 'dark' : 'light'
-    const lead = EDITORIAL_ACCENT_COLORS[appStore.editorialAccent][mode].primary
+    const lead = (EDITORIAL_ACCENT_COLORS[appStore.editorialAccent]?.[mode] ?? EDITORIAL_ACCENT_COLORS.terracotta[mode]).primary
     if (mode === 'dark') {
       return {
         primary: lead,
@@ -117,15 +126,17 @@ const chartColors = computed(() => {
 // 图表主题相关颜色
 const chartThemeColors = computed(() => {
   if (appStore.isEditorial) {
+    const mode = isDark.value ? 'dark' : 'light'
+    const edPaper = EDITORIAL_THEME_COLORS[appStore.editorialAccent]?.[mode] ?? EDITORIAL_THEME_COLORS.terracotta[mode]
     return {
-      text: isDark.value ? '#f4f2ec' : '#141413',
-      textSecondary: isDark.value ? '#a6a39b' : '#5e5b54',
-      textTertiary: isDark.value ? '#78756d' : '#8c887f',
-      borderColor: isDark.value ? 'rgba(244, 242, 236, 0.14)' : 'rgba(20, 20, 19, 0.1)',
-      splitLineColor: isDark.value ? 'rgba(244, 242, 236, 0.08)' : 'rgba(20, 20, 19, 0.07)',
-      tooltipBg: isDark.value ? 'rgba(28, 27, 25, 0.96)' : 'rgba(250, 249, 245, 0.96)',
+      text: isDark.value ? '#f5f1ea' : '#141413',
+      textSecondary: isDark.value ? '#aba498' : '#5c5952',
+      textTertiary: isDark.value ? '#827b70' : '#827e74',
+      borderColor: isDark.value ? 'rgba(245, 241, 234, 0.14)' : 'rgba(20, 20, 19, 0.1)',
+      splitLineColor: isDark.value ? 'rgba(245, 241, 234, 0.08)' : 'rgba(20, 20, 19, 0.07)',
+      tooltipBg: edPaper,
       tooltipShadow: isDark.value ? 'rgba(0, 0, 0, 0.45)' : 'rgba(20, 20, 19, 0.09)',
-      crosshairColor: isDark.value ? 'rgba(244, 242, 236, 0.18)' : 'rgba(20, 20, 19, 0.12)',
+      crosshairColor: isDark.value ? 'rgba(245, 241, 234, 0.18)' : 'rgba(20, 20, 19, 0.12)',
     }
   }
   return {
@@ -143,7 +154,7 @@ const chartThemeColors = computed(() => {
 // 通用 Tooltip 配置
 const baseTooltipConfig = computed(() => ({
   trigger: 'axis' as const,
-  confine: compactCharts.value,
+  confine: true,
   backgroundColor: chartThemeColors.value.tooltipBg,
   borderColor: 'transparent',
   borderWidth: 0,
@@ -153,7 +164,7 @@ const baseTooltipConfig = computed(() => ({
     fontSize: 12,
     lineHeight: 20,
   },
-  extraCssText: `${appStore.backgroundEnabled ? 'backdrop-filter: blur(5px);' : ''}z-index:9;box-shadow:0 0 0 1px ${chartThemeColors.value.tooltipShadow}, 0 0 16px ${chartThemeColors.value.tooltipShadow}`,
+  extraCssText: `${hasCustomBackground.value ? 'backdrop-filter: blur(5px);' : ''}z-index:9;box-shadow:0 0 0 1px ${chartThemeColors.value.tooltipShadow}, 0 0 16px ${chartThemeColors.value.tooltipShadow}`,
   axisPointer: {
     type: 'cross' as const,
     crossStyle: {
@@ -176,11 +187,12 @@ const chartMargin = computed(() => compactCharts.value
 const chartMarginWithLegend = computed(() => compactCharts.value
   ? { top: 28, right: 10, bottom: 50, left: 44 }
   : { top: 30, right: 24, bottom: 52, left: 56 })
-// ECharts 动画在移动端关闭：图表动画是持续 GPU/CPU 负载，移动端直接呈现最终帧。
+// ECharts 动画在移动端与实时轮询期关闭：实时 5s 刷新直接落帧消除抖动，首次加载与切区间保留平滑入场。
+const realtimeBackgroundUpdate = ref(false)
 const chartAnimationConfig = computed(() => ({
   animation: !motionReduced.value && !isMobileLike,
   animationDuration: 520,
-  animationDurationUpdate: 220,
+  animationDurationUpdate: realtimeBackgroundUpdate.value ? 0 : 220,
   animationEasing: 'cubicOut' as const,
   animationEasingUpdate: 'cubicOut' as const,
 }))
@@ -233,6 +245,7 @@ const isInitialLoad = ref(true) // 是否为首次加载（用于控制实时模
 const error = ref<string | null>(null)
 /** 单调递增请求序号：过期响应直接丢弃，防止慢历史响应覆盖新数据 */
 let fetchRequestId = 0
+let baseFetchInFlight = false
 
 interface HistoryCacheEntry {
   fetchedAt: number
@@ -299,16 +312,34 @@ async function loadHistoryRecords(uuid: string, hours: number): Promise<{ record
 
 // ==================== 数据获取 ====================
 
+function isSyntheticZeroStatusRecord(r: StatusRecord): boolean {
+  return r.cpu === 0
+    && r.ram === 0
+    && r.disk === 0
+    && r.process === 0
+    && r.net_in === 0
+    && r.net_out === 0
+}
+
+function hasAnyBaseTelemetry(record: RecordFormat): boolean {
+  return [
+    record.cpu,
+    record.load,
+    record.ram,
+    record.swap,
+    record.disk,
+    record.net_in,
+    record.net_out,
+    record.process,
+    record.connections,
+    record.connections_udp,
+  ].some(isFiniteValue)
+}
+
 function statusToRecordFormat(records: StatusRecord[]): RecordFormat[] {
   return records.map((r) => {
     // 识别并过滤节点离线时的全零合成占位采样，防止绘制出贴底伪曲线
-    const isSyntheticZero = r.cpu === 0
-      && r.ram === 0
-      && r.disk === 0
-      && r.process === 0
-      && r.net_in === 0
-      && r.net_out === 0
-    if (isSyntheticZero) {
+    if (isSyntheticZeroStatusRecord(r)) {
       return {
         client: r.client,
         time: r.time,
@@ -364,6 +395,7 @@ async function fetchRecentData() {
     return
 
   const requestId = ++fetchRequestId
+  baseFetchInFlight = true
 
   // 只在首次加载时显示 loading
   if (isInitialLoad.value) {
@@ -389,6 +421,7 @@ async function fetchRecentData() {
   }
   finally {
     if (requestId === fetchRequestId) {
+      baseFetchInFlight = false
       loading.value = false
       isInitialLoad.value = false
     }
@@ -401,6 +434,7 @@ async function fetchHistoryData() {
     return
 
   const requestId = ++fetchRequestId
+  baseFetchInFlight = true
 
   loading.value = true
   error.value = null
@@ -421,6 +455,7 @@ async function fetchHistoryData() {
   }
   finally {
     if (requestId === fetchRequestId) {
+      baseFetchInFlight = false
       loading.value = false
     }
   }
@@ -519,16 +554,21 @@ const chartData = computed(() => {
     return padRealtimeOfflineTail(data)
   }
 
+  // 过滤全零合成占位行后再做时间格对齐，避免占位时间戳挤占同格有效样本或虚拉时间尾端。
+  const realSamples = data.filter(hasAnyBaseTelemetry)
+  if (!realSamples.length)
+    return []
+
   const hours = selectedHours.value || 4
   const intervalSec = historyDisplayIntervalSeconds.value
-  const lastMs = Date.parse(data.at(-1)!.time)
+  const lastMs = Date.parse(realSamples.at(-1)!.time)
   const effectiveEndMs = Number.isFinite(lastMs)
     ? resolveTimelineEndMs(lastMs, hours, intervalSec * 2000)
     : undefined
 
   // 圆整到最近时间格时，任意合法采样与格点的距离最多为半个间隔。
   // 稍加余量可容纳服务端聚合时间的秒级偏移，但不会复制同一采样。
-  return fillMissingTimePoints(data, intervalSec, hours * 3600, intervalSec * 0.6, effectiveEndMs)
+  return fillMissingTimePoints(realSamples, intervalSec, hours * 3600, intervalSec * 0.6, effectiveEndMs)
 })
 
 function isFiniteValue(value: unknown): value is number {
@@ -557,21 +597,15 @@ const latestStatus = computed(() => {
   const data = remoteData.value
   if (!data.length)
     return null
+  for (let i = data.length - 1; i >= 0; i--) {
+    const candidate = data[i]
+    if (candidate && !isSyntheticZeroStatusRecord(candidate))
+      return candidate
+  }
   return data.at(-1) ?? null
 })
 
-const hasRenderableBaseData = computed(() => remoteData.value.some(record => [
-  record.cpu,
-  record.load,
-  record.ram,
-  record.swap,
-  record.disk,
-  record.net_in,
-  record.net_out,
-  record.process,
-  record.connections,
-  record.connections_udp,
-].some(isFiniteValue)))
+const hasRenderableBaseData = computed(() => formattedRemoteData.value.some(hasAnyBaseTelemetry))
 
 // ==================== 工具函数 ====================
 
@@ -663,10 +697,10 @@ const cpuChartOption = computed(() => ({
       for (const item of p) {
         const colorDot = `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${item.color};margin-right:8px;flex-shrink:0"></span>`
         if (item.seriesName === 'CPU') {
-          html += `<div style="display:flex;align-items:center">${colorDot}<span>CPU</span><span style="margin-left:auto;font-weight:600;margin-left:16px">${Number(item.value).toFixed(1)}%</span></div>`
+          html += `<div style="display:flex;align-items:center">${colorDot}<span>CPU</span><span style="margin-left:auto;padding-left:16px;font-weight:600">${Number(item.value).toFixed(1)}%</span></div>`
         }
         else if (item.seriesName === '负载') {
-          html += `<div style="display:flex;align-items:center">${colorDot}<span>系统负载</span><span style="margin-left:auto;font-weight:600;margin-left:16px">${Number(item.value).toFixed(2)}</span></div>`
+          html += `<div style="display:flex;align-items:center">${colorDot}<span>系统负载</span><span style="margin-left:auto;padding-left:16px;font-weight:600">${Number(item.value).toFixed(2)}</span></div>`
         }
       }
       html += '</div>'
@@ -764,10 +798,10 @@ const memoryChartOption = computed(() => ({
       for (const item of p) {
         const colorDot = `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${item.color};margin-right:8px;flex-shrink:0"></span>`
         if (item.seriesName === 'RAM' && ramUsed !== null) {
-          html += `<div style="display:flex;align-items:center">${colorDot}<span>RAM</span><span style="margin-left:auto;font-weight:600;margin-left:16px">${formatBytes(ramUsed)} (${ramPercent})</span></div>`
+          html += `<div style="display:flex;align-items:center">${colorDot}<span>RAM</span><span style="margin-left:auto;padding-left:16px;font-weight:600">${formatBytes(ramUsed)} (${ramPercent})</span></div>`
         }
         else if (item.seriesName === 'Swap' && swapUsed !== null) {
-          html += `<div style="display:flex;align-items:center">${colorDot}<span>Swap</span><span style="margin-left:auto;font-weight:600;margin-left:16px">${formatBytes(swapUsed)} (${swapPercent})</span></div>`
+          html += `<div style="display:flex;align-items:center">${colorDot}<span>Swap</span><span style="margin-left:auto;padding-left:16px;font-weight:600">${formatBytes(swapUsed)} (${swapPercent})</span></div>`
         }
       }
       html += '</div>'
@@ -856,7 +890,7 @@ const diskChartOption = computed(() => ({
 
       let html = `<div style="font-weight:600;margin-bottom:6px;color:${chartThemeColors.value.textSecondary}">${timeStr}</div>`
       html += '<div style="display:flex;flex-direction:column;gap:4px">'
-      html += `<div style="display:flex;align-items:center">${colorDot}<span>磁盘已用</span><span style="margin-left:auto;font-weight:600;margin-left:16px">${formatBytes(diskUsed)} (${diskPercent}%)</span></div>`
+      html += `<div style="display:flex;align-items:center">${colorDot}<span>磁盘已用</span><span style="margin-left:auto;padding-left:16px;font-weight:600">${formatBytes(diskUsed)} (${diskPercent}%)</span></div>`
       html += '</div>'
       return html
     },
@@ -928,7 +962,7 @@ const networkChartOption = computed(() => ({
       for (const item of p) {
         const colorDot = `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${item.color};margin-right:8px;flex-shrink:0"></span>`
         const label = item.seriesName === '下载' ? '↓ 下载' : '↑ 上传'
-        html += `<div style="display:flex;align-items:center">${colorDot}<span>${label}</span><span style="margin-left:auto;font-weight:600;margin-left:16px">${formatBytes(Number(item.value))}/s</span></div>`
+        html += `<div style="display:flex;align-items:center">${colorDot}<span>${label}</span><span style="margin-left:auto;padding-left:16px;font-weight:600">${formatBytes(Number(item.value))}/s</span></div>`
       }
       html += '</div>'
       return html
@@ -1008,7 +1042,7 @@ const connectionsChartOption = computed(() => ({
       for (const item of p) {
         const colorDot = `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${item.color};margin-right:8px;flex-shrink:0"></span>`
         const displayValue = Math.round(Number(item.value))
-        html += `<div style="display:flex;align-items:center">${colorDot}<span>${item.seriesName}</span><span style="margin-left:auto;font-weight:600;margin-left:16px">${displayValue}</span></div>`
+        html += `<div style="display:flex;align-items:center">${colorDot}<span>${escapeHtmlText(String(item.seriesName ?? ''))}</span><span style="margin-left:auto;padding-left:16px;font-weight:600">${displayValue}</span></div>`
       }
       html += '</div>'
       return html
@@ -1085,7 +1119,7 @@ const processChartOption = computed(() => ({
 
       let html = `<div style="font-weight:600;margin-bottom:6px;color:${chartThemeColors.value.textSecondary}">${timeStr}</div>`
       html += '<div style="display:flex;flex-direction:column;gap:4px">'
-      html += `<div style="display:flex;align-items:center">${colorDot}<span>进程数</span><span style="margin-left:auto;font-weight:600;margin-left:16px">${displayValue}</span></div>`
+      html += `<div style="display:flex;align-items:center">${colorDot}<span>进程数</span><span style="margin-left:auto;padding-left:16px;font-weight:600">${displayValue}</span></div>`
       html += '</div>'
       return html
     },
@@ -1135,7 +1169,7 @@ const processChartOption = computed(() => ({
 
 // 使用 VueUse 的 useIntervalFn 自动管理定时器
 type OptionalTelemetryTab = 'gpu' | 'gpu-memory' | 'gpu-temperature'
-type ExtendedTelemetryTab = 'connections' | 'process' | OptionalTelemetryTab
+type ExtendedTelemetryTab = 'connections' | 'process' | 'system-temp' | OptionalTelemetryTab
 type OptionalTelemetryStatus = 'idle' | 'loading' | 'ready' | 'empty' | 'unavailable' | 'error'
 
 interface OptionalTelemetryCacheEntry {
@@ -1155,8 +1189,11 @@ const optionalFallbackHours = ref<number | null>(null)
 const optionalTelemetryStatus = ref<OptionalTelemetryStatus>('idle')
 const optionalTelemetryError = ref<string | null>(null)
 const optionalTelemetryCache = new Map<string, OptionalTelemetryCacheEntry>()
+let cachedGpuProbe: { uuid: string, fetchedAt: number, devices: Awaited<ReturnType<typeof rpc.getPublicGpuHistory>> } | null = null
 let metricCapabilityRequestId = 0
 let optionalTelemetryRequestId = 0
+let optionalFetchInFlight = false
+const stickyGpuHardwareUuid = ref<string | null>(null)
 
 function rememberOptionalTelemetry(key: string, status: 'ready' | 'empty', series: MetricSeries[], fallbackHours: number | null): void {
   optionalTelemetryCache.delete(key)
@@ -1174,14 +1211,87 @@ const nodeHasGpuHardware = computed(() => Boolean(
   || (typeof nodeInfo.value?.gpu_count === 'number' && nodeInfo.value.gpu_count > 0)
   || (nodeInfo.value?.gpu_detailed_info && nodeInfo.value.gpu_detailed_info.length > 0),
 ))
+watch([() => props.uuid, nodeHasGpuHardware], ([uuid, hasGpu]) => {
+  if (uuid && hasGpu)
+    stickyGpuHardwareUuid.value = uuid
+  else if (stickyGpuHardwareUuid.value && stickyGpuHardwareUuid.value !== uuid)
+    stickyGpuHardwareUuid.value = null
+}, { immediate: true })
+const effectiveNodeHasGpuHardware = computed(() => nodeHasGpuHardware.value || (Boolean(props.uuid) && stickyGpuHardwareUuid.value === props.uuid))
 const gpuUsageMetricKey = computed(() => ['gpu.device.usage', 'gpu.usage'].find(name => availableMetricNames.value.has(name)) ?? (hasRecordGpuDevices.value ? 'gpu.device.usage' : null))
 const hasGpuMemoryMetrics = computed(() => (availableMetricNames.value.has('gpu.memory.used') && availableMetricNames.value.has('gpu.memory.total')) || hasRecordGpuDevices.value)
 const hasGpuTemperatureMetric = computed(() => availableMetricNames.value.has('gpu.temperature') || hasRecordGpuDevices.value)
 const shouldDetectOptionalMetrics = computed(() => appStore.extendedTelemetryEnabled
-  && nodeHasGpuHardware.value
+  && effectiveNodeHasGpuHardware.value
   && (appStore.extendedTelemetryGpuUsageEnabled
     || appStore.extendedTelemetryGpuMemoryEnabled
     || appStore.extendedTelemetryGpuTemperatureEnabled))
+
+const hasSystemTempData = computed(() => formattedRemoteData.value.some(r => typeof r.temp === 'number' && Number.isFinite(r.temp) && r.temp > 0))
+
+const systemTempValues = computed(() => formattedRemoteData.value.map(r => (typeof r.temp === 'number' && Number.isFinite(r.temp) && r.temp > 0) ? r.temp : null))
+
+const systemTempChartOption = computed(() => ({
+  ...chartAnimationConfig.value,
+  color: [chartColors.value.secondary],
+  tooltip: {
+    ...baseTooltipConfig.value,
+    formatter: (params: unknown) => {
+      const p = renderableTooltipParams(params)
+      if (!p.length)
+        return ''
+      const firstParam = p[0]
+      if (!firstParam)
+        return ''
+      const record = formattedRemoteData.value[firstParam.dataIndex]
+      if (!record)
+        return ''
+      const timeStr = formatTimeForTooltip(record.time, selectedHours.value || 1)
+      const colorDot = `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${firstParam.color};margin-right:8px;flex-shrink:0"></span>`
+      const val = Number(firstParam.value)
+      const displayValue = Number.isInteger(val) ? `${val} °C` : `${val.toFixed(1)} °C`
+      return `<div style="font-weight:600;margin-bottom:6px;color:${chartThemeColors.value.textSecondary}">${timeStr}</div><div style="display:flex;align-items:center">${colorDot}<span>系统温度</span><span style="margin-left:auto;padding-left:16px;font-weight:600">${displayValue}</span></div>`
+    },
+  },
+  grid: chartMargin.value,
+  xAxis: baseXAxisConfig.value,
+  yAxis: {
+    ...baseYAxisConfig.value,
+    name: '°C',
+    nameTextStyle: { color: chartThemeColors.value.textSecondary, padding: [0, 32, 0, 0] },
+    scale: true,
+    axisLabel: {
+      ...baseYAxisConfig.value.axisLabel,
+      formatter: (val: number) => `${Math.round(val)}°`,
+    },
+  },
+  series: [
+    {
+      name: '系统温度',
+      type: 'line',
+      data: systemTempValues.value,
+      smooth: 0.16,
+      smoothMonotone: 'x' as const,
+      connectNulls: false,
+      showSymbol: true,
+      symbolSize: (_value: unknown, params: { dataIndex: number }) => getSparsePointSymbolSize(systemTempValues.value, params.dataIndex),
+      lineStyle: { width: 1.8, color: chartColors.value.secondary, cap: 'round' as const },
+      areaStyle: {
+        color: {
+          type: 'linear',
+          x: 0,
+          y: 0,
+          x2: 0,
+          y2: 1,
+          colorStops: [
+            { offset: 0, color: `${chartColors.value.secondary}33` },
+            { offset: 1, color: `${chartColors.value.secondary}03` },
+          ],
+        },
+      },
+    },
+  ],
+}))
 
 const extendedTelemetryTabs = computed<Array<{ value: ExtendedTelemetryTab, label: string }>>(() => {
   if (!appStore.extendedTelemetryEnabled)
@@ -1191,6 +1301,8 @@ const extendedTelemetryTabs = computed<Array<{ value: ExtendedTelemetryTab, labe
     tabs.push({ value: 'connections', label: '连接' })
   if (appStore.extendedTelemetryProcessEnabled)
     tabs.push({ value: 'process', label: '进程' })
+  if (hasSystemTempData.value)
+    tabs.push({ value: 'system-temp', label: '系统温度' })
   if (appStore.extendedTelemetryGpuUsageEnabled && gpuUsageMetricKey.value)
     tabs.push({ value: 'gpu', label: 'GPU' })
   if (appStore.extendedTelemetryGpuMemoryEnabled && hasGpuMemoryMetrics.value)
@@ -1265,17 +1377,57 @@ const optionalMemoryAxisBounds = computed(() => {
   return computeBinaryByteAxis(alignedOptionalMetricData.value.valuesBySeries.flat())
 })
 
-function metricSeriesLabel(series: MetricSeries, index: number): string {
-  const device = series.tags?.device_name || series.tags?.device || series.tags?.name || series.tags?.device_index
-  const suffix = device || `GPU ${index + 1}`
-  if (series.metric_key === 'gpu.memory.used')
-    return `${suffix} 已用`
-  if (series.metric_key === 'gpu.memory.total')
-    return `${suffix} 总量`
-  if (series.metric_key === 'gpu.temperature')
-    return suffix
-  return suffix
+function resolveSeriesTags(series: MetricSeries): Record<string, string> | undefined {
+  const seriesLabels = (series as { labels?: Record<string, string> }).labels
+  const firstPoint = series.points.find(point => point.tags || point.labels)
+  return series.tags ?? seriesLabels ?? firstPoint?.tags ?? firstPoint?.labels
 }
+
+const optionalMetricSeriesLabels = computed(() => {
+  const list = optionalMetricSeries.value
+  const deviceDescriptors = list.map((series, index) => {
+    const tags = resolveSeriesTags(series)
+    const rawName = tags?.device_name || tags?.device || tags?.name || ''
+    const rawIndex = tags?.device_index ?? ''
+    const deviceKey = rawIndex || rawName || `${series.metric_key}:${index}`
+    return { series, rawName, rawIndex, deviceKey }
+  })
+
+  const uniqueDeviceOrder = new Map<string, number>()
+  const nameDeviceKeys = new Map<string, Set<string>>()
+  for (const item of deviceDescriptors) {
+    if (!uniqueDeviceOrder.has(item.deviceKey))
+      uniqueDeviceOrder.set(item.deviceKey, uniqueDeviceOrder.size)
+    if (item.rawName) {
+      const set = nameDeviceKeys.get(item.rawName) ?? new Set<string>()
+      set.add(item.deviceKey)
+      nameDeviceKeys.set(item.rawName, set)
+    }
+  }
+
+  return deviceDescriptors.map((item) => {
+    const ordinal = (uniqueDeviceOrder.get(item.deviceKey) ?? 0) + 1
+    let baseLabel: string
+    if (item.rawName) {
+      const duplicatedName = (nameDeviceKeys.get(item.rawName)?.size ?? 0) > 1
+      baseLabel = duplicatedName
+        ? (item.rawIndex ? `GPU ${item.rawIndex} · ${item.rawName}` : `${item.rawName} #${ordinal}`)
+        : item.rawName
+    }
+    else if (item.rawIndex) {
+      baseLabel = `GPU ${item.rawIndex}`
+    }
+    else {
+      baseLabel = `GPU ${ordinal}`
+    }
+
+    if (item.series.metric_key === 'gpu.memory.used')
+      return `${baseLabel} 已用`
+    if (item.series.metric_key === 'gpu.memory.total')
+      return `${baseLabel} 总量`
+    return baseLabel
+  })
+})
 
 function formatOptionalMetricValue(value: number): string {
   if (extendedTelemetryTab.value === 'gpu-memory')
@@ -1299,11 +1451,11 @@ const optionalMetricChartOption = computed(() => ({
       if (ts === undefined)
         return ''
       const timeStr = formatTimeForTooltip(new Date(ts).toISOString(), optionalWindowHours.value, optionalCrossDayRange.value)
-      let html = `<div style="font-weight:600;margin-bottom:6px;color:${chartThemeColors.value.textSecondary}">${timeStr}</div>`
+      let html = `<div style="font-weight:600;margin-bottom:6px;color:${chartThemeColors.value.textSecondary}">${escapeHtmlText(timeStr)}</div>`
       html += '<div style="display:flex;flex-direction:column;gap:4px">'
       for (const item of p) {
         const dot = `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${item.color};margin-right:8px;flex-shrink:0"></span>`
-        html += `<div style="display:flex;align-items:center">${dot}<span>${item.seriesName}</span><span style="margin-left:auto;font-weight:600;margin-left:16px">${formatOptionalMetricValue(Number(item.value))}</span></div>`
+        html += `<div style="display:flex;align-items:center">${dot}<span>${escapeHtmlText(String(item.seriesName ?? ''))}</span><span style="margin-left:auto;padding-left:16px;font-weight:600">${formatOptionalMetricValue(Number(item.value))}</span></div>`
       }
       html += '</div>'
       return html
@@ -1337,7 +1489,8 @@ const optionalMetricChartOption = computed(() => ({
   series: optionalMetricSeries.value.map((series, index) => {
     const values = alignedOptionalMetricData.value.valuesBySeries[index] ?? []
     return {
-      name: metricSeriesLabel(series, index),
+      id: `optional-${series.metric_key}-${index}`,
+      name: optionalMetricSeriesLabels.value[index] ?? `GPU ${index + 1}`,
       type: 'line',
       data: values,
       smooth: 0.16,
@@ -1357,6 +1510,8 @@ const optionalMetricChartOption = computed(() => ({
 const extendedTelemetryOption = computed(() => {
   if (extendedTelemetryTab.value === 'process')
     return processChartOption.value
+  if (extendedTelemetryTab.value === 'system-temp')
+    return systemTempChartOption.value
   if (optionalTelemetryActive.value)
     return optionalMetricChartOption.value
   return connectionsChartOption.value
@@ -1378,6 +1533,7 @@ function optionalMetricCacheKey(metricKeys: string[]): string {
 
 function resetOptionalTelemetry(status: OptionalTelemetryStatus = 'idle'): void {
   optionalTelemetryRequestId += 1
+  optionalFetchInFlight = false
   optionalMetricSeries.value = []
   optionalFallbackHours.value = null
   optionalTelemetryError.value = null
@@ -1396,9 +1552,9 @@ function normalizeOptionalMetricSeries(value: unknown): MetricSeries[] {
       return []
     const points = series.points.filter(point => point && typeof point.time === 'string' && Number.isFinite(Date.parse(point.time))
       && (point.value === null || (typeof point.value === 'number' && Number.isFinite(point.value))))
-    if (!points.some(point => point.value !== null) || typeof series.metric_key !== 'string' || typeof series.entity_id !== 'string')
+    if (!points.some(point => point.value !== null) || typeof series.metric_key !== 'string')
       return []
-    return [{ ...series, count: typeof series.count === 'number' ? series.count : points.length, points } as MetricSeries]
+    return [{ ...series, entity_id: typeof series.entity_id === 'string' ? series.entity_id : props.uuid, count: typeof series.count === 'number' ? series.count : points.length, points } as MetricSeries]
   })
 }
 
@@ -1431,14 +1587,17 @@ async function detectOptionalMetricCapabilities(): Promise<void> {
   }
 
   try {
-    const gpuProbe = await rpc.getPublicGpuHistory(props.uuid, 1)
+    const probeUuid = props.uuid
+    const gpuProbe = await rpc.getPublicGpuHistory(probeUuid, 1)
     if (capabilityRequestId !== metricCapabilityRequestId || !shouldDetectOptionalMetrics.value)
       return
+    cachedGpuProbe = gpuProbe ? { uuid: probeUuid, fetchedAt: Date.now(), devices: gpuProbe } : null
     hasRecordGpuDevices.value = Boolean(gpuProbe)
   }
   catch {
     if (capabilityRequestId !== metricCapabilityRequestId)
       return
+    cachedGpuProbe = null
     hasRecordGpuDevices.value = false
   }
 }
@@ -1470,6 +1629,7 @@ async function fetchOptionalMetrics(options: { background?: boolean } = {}): Pro
     }
   }
 
+  optionalFetchInFlight = true
   const uuid = props.uuid
   const hours = selectedHours.value || 1
   if (!background) {
@@ -1501,11 +1661,22 @@ async function fetchOptionalMetrics(options: { background?: boolean } = {}): Pro
         return
     }
 
-    if (series.length === 0 && (hasRecordGpuDevices.value || nodeHasGpuHardware.value)) {
+    let gpuHistoryUnavailable = false
+    if (series.length === 0 && (hasRecordGpuDevices.value || effectiveNodeHasGpuHardware.value) && !isGpuHistoryUnsupportedForSession()) {
       try {
-        const devices = await rpc.getPublicGpuHistory(uuid, hours)
+        const reusableProbe = hours === 1
+          && !background
+          && cachedGpuProbe
+          && cachedGpuProbe.uuid === uuid
+          && cachedGpuProbe.devices
+          && Date.now() - cachedGpuProbe.fetchedAt <= OPTIONAL_TELEMETRY_CACHE_TTL_MS
+          ? cachedGpuProbe.devices
+          : null
+        const devices = reusableProbe ?? await rpc.getPublicGpuHistory(uuid, hours)
         if (requestId !== optionalTelemetryRequestId)
           return
+        if (hours === 1 && devices)
+          cachedGpuProbe = { uuid, fetchedAt: Date.now(), devices }
         series = synthesizeGpuMetricSeriesFromDevices(uuid, devices, activeTab)
         if (series.length > 0) {
           hasRecordGpuDevices.value = true
@@ -1514,9 +1685,19 @@ async function fetchOptionalMetrics(options: { background?: boolean } = {}): Pro
         }
       }
       catch (err) {
-        if (!isMetricCapabilityUnavailable(err))
+        if (isMetricCapabilityUnavailable(err)) {
+          gpuHistoryUnavailable = true
+          if ((err as { code?: number })?.code === -32601)
+            markGpuHistoryUnsupportedForSession()
+        }
+        else {
           throw err
+        }
       }
+    }
+    if (gpuHistoryUnavailable && series.length === 0 && !background) {
+      resetOptionalTelemetry('unavailable')
+      return
     }
 
     if (requestId !== optionalTelemetryRequestId)
@@ -1538,22 +1719,53 @@ async function fetchOptionalMetrics(options: { background?: boolean } = {}): Pro
       optionalTelemetryStatus.value = 'error'
     }
   }
+  finally {
+    if (requestId === optionalTelemetryRequestId)
+      optionalFetchInFlight = false
+  }
 }
 
 const { pause: pauseRealtimeUpdate, resume: resumeRealtimeUpdate } = useIntervalFn(
   async () => {
-    await fetchData()
-    if (isRealtime.value && optionalTelemetryActive.value && Date.now() - lastRealtimeOptionalRefreshAt >= 15_000)
+    if (!baseFetchInFlight) {
+      realtimeBackgroundUpdate.value = true
+      try {
+        await fetchData()
+      }
+      finally {
+        realtimeBackgroundUpdate.value = false
+      }
+    }
+    if (
+      isRealtime.value
+      && optionalTelemetryActive.value
+      && !optionalFetchInFlight
+      && optionalTelemetryStatus.value !== 'loading'
+      && Date.now() - lastRealtimeOptionalRefreshAt >= 15_000
+    ) {
       void fetchOptionalMetrics({ background: true })
+    }
   },
   dataUpdateInterval,
   { immediate: false },
 )
 
-// 根据是否为实时模式控制定时器
-watch([isRealtime, documentVisibility], ([realtime, visibility]) => {
+// 根据是否为实时模式控制定时器；标签页从后台恢复可见时立即补刷一次实时数据
+watch([isRealtime, documentVisibility], ([realtime, visibility], previous) => {
   if (realtime && visibility === 'visible') {
     resumeRealtimeUpdate()
+    if (previous?.[1] === 'hidden') {
+      if (!baseFetchInFlight)
+        void fetchData()
+      if (
+        optionalTelemetryActive.value
+        && !optionalFetchInFlight
+        && optionalTelemetryStatus.value !== 'loading'
+        && Date.now() - lastRealtimeOptionalRefreshAt >= 15_000
+      ) {
+        void fetchOptionalMetrics({ background: true })
+      }
+    }
   }
   else {
     pauseRealtimeUpdate()
@@ -1590,6 +1802,8 @@ watch(extendedTelemetryTabs, (tabs) => {
 }, { immediate: true })
 
 watch(() => props.uuid, () => {
+  stickyGpuHardwareUuid.value = nodeHasGpuHardware.value ? props.uuid : null
+  historyWindowToMs.value = null
   remoteData.value = []
   resetOptionalTelemetry()
   availableMetricNames.value = new Set()
@@ -1599,7 +1813,17 @@ watch(() => props.uuid, () => {
   void fetchData()
 })
 
-watch([() => props.uuid, () => nodeInfo.value?.gpu_name, shouldDetectOptionalMetrics], () => {
+watch([() => props.uuid, () => nodeInfo.value?.gpu_name, shouldDetectOptionalMetrics], ([uuid, gpuName, shouldDetect], previous) => {
+  if (
+    previous
+    && uuid === previous[0]
+    && gpuName === previous[1]
+    && shouldDetect
+    && previous[2]
+    && (availableMetricNames.value.size > 0 || hasRecordGpuDevices.value)
+  ) {
+    return
+  }
   void detectOptionalMetricCapabilities()
 }, { flush: 'post', immediate: true })
 
@@ -1610,6 +1834,7 @@ onMounted(() => {
 onUnmounted(() => {
   // 卸载后丢弃仍在途的响应
   fetchRequestId += 1
+  baseFetchInFlight = false
   metricCapabilityRequestId += 1
   resetOptionalTelemetry()
   pauseRealtimeUpdate()
@@ -1619,12 +1844,12 @@ onUnmounted(() => {
 <template>
   <div
     class="lnl-load-chart flex flex-col gap-4"
-    :class="{ 'is-motion-reduced': appStore.disablePageAnimation }"
+    :class="{ 'is-motion-reduced': motionReduced }"
     :data-history-display-interval="isRealtime ? 'realtime' : historyDisplayIntervalSeconds"
   >
     <!-- 时间选择器 -->
-    <Tabs v-model="selectedView" class="w-full min-w-0 items-center overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      <TabsList :class="pickSurfaceClass('h-10 min-w-max gap-1.5 bg-background/60 p-1 pointer-events-auto rounded-xl', 'h-10 min-w-max gap-1.5 bg-background/50 p-1 backdrop-blur-xl pointer-events-auto rounded-xl')">
+    <Tabs v-model="selectedView" class="w-full min-w-0 items-center overflow-x-auto py-1 -my-1 px-1 -mx-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <TabsList :class="pickSurfaceClass('lnl-history-tabs-list h-10 min-w-max gap-1 bg-background/60 p-1 pointer-events-auto rounded-xl', 'lnl-history-tabs-list h-10 min-w-max gap-1 bg-background/50 p-1 backdrop-blur-xl pointer-events-auto rounded-xl')">
         <TabsTrigger
           v-for="view in availableViews" :key="view.label" :value="view.label"
           class="lnl-history-tab h-8 px-3.5 text-xs font-medium border-none shadow-none rounded-lg"
@@ -1792,7 +2017,7 @@ onUnmounted(() => {
             <div class="flex min-w-0 flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
               <span class="text-base font-bold shrink-0">扩展遥测</span>
               <div class="min-w-0 flex items-center gap-2">
-                <Tabs v-model="extendedTelemetryTab" class="min-w-0 max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <Tabs v-model="extendedTelemetryTab" class="min-w-0 max-w-full overflow-x-auto py-1 -my-1 px-1 -mx-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   <TabsList class="h-8.5 min-w-max justify-start gap-1 bg-foreground/5 p-1 rounded-lg sm:justify-center">
                     <TabsTrigger
                       v-for="tab in extendedTelemetryTabs"

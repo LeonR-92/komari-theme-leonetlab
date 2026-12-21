@@ -91,7 +91,16 @@ function shouldPlayIntro(): boolean {
 const introSessionEligible = shouldPlayIntro()
 const managedIntroSetting = computed<boolean | undefined>(() => {
   const value = appStore.publicSettings?.theme_settings?.introAnimationEnabled
-  return typeof value === 'boolean' ? value : undefined
+  if (typeof value === 'boolean')
+    return value
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase()
+    if (normalized === 'true')
+      return true
+    if (normalized === 'false')
+      return false
+  }
+  return undefined
 })
 watch(managedIntroSetting, (value) => {
   if (typeof value === 'boolean')
@@ -203,8 +212,31 @@ async function requestDashboardPulse(preferredOrigin: DashboardPulseOrigin) {
 // DOM 子树，canvas 与 WebGL 上下文原样保留，相位、拖拽状态全程连续。
 // ---------------------------------------------------------------------------
 type GlobePhase = 'intro-stage' | 'flight' | 'slot' | 'none'
+const globeRef = ref<InstanceType<typeof NodeEarthGlobe> | null>(null)
 const globePhase = ref<GlobePhase>('none')
 const shellGlobeParked = ref(false)
+const suppressMarkerIntro = ref(false)
+let suppressMarkerIntroTimer: ReturnType<typeof window.setTimeout> | null = null
+let pendingShellEndHandler: (() => void) | null = null
+
+function clearSuppressMarkerIntroTimer() {
+  if (suppressMarkerIntroTimer !== null) {
+    window.clearTimeout(suppressMarkerIntroTimer)
+    suppressMarkerIntroTimer = null
+  }
+}
+
+function clearPendingShellEndHandler() {
+  if (pendingShellEndHandler) {
+    window.removeEventListener('leonetlab:theme-transition-end', pendingShellEndHandler)
+    pendingShellEndHandler = null
+  }
+}
+
+function releaseMarkerIntroSuppression() {
+  clearSuppressMarkerIntroTimer()
+  suppressMarkerIntro.value = false
+}
 const globeTeleportTarget = computed(() => {
   switch (globePhase.value) {
     case 'intro-stage':
@@ -230,16 +262,48 @@ async function unparkGlobeToConnectedSlot(): Promise<void> {
     if (nextSlot && nextSlot.isConnected) {
       shellGlobeParked.value = false
       await nextTick()
-      void requestDashboardPulse('route')
+      globeRef.value?.syncForShellSnapshot()
+      if (document.documentElement.classList.contains('lnl-shell-morphing')) {
+        if (pendingShellEndHandler) {
+          window.removeEventListener('leonetlab:theme-transition-end', pendingShellEndHandler)
+          pendingShellEndHandler = null
+        }
+        pendingShellEndHandler = () => {
+          if (pendingShellEndHandler) {
+            window.removeEventListener('leonetlab:theme-transition-end', pendingShellEndHandler)
+            pendingShellEndHandler = null
+          }
+          releaseMarkerIntroSuppression()
+          if (!componentUnmounting && globePhase.value === 'slot')
+            void requestDashboardPulse('route')
+        }
+        window.addEventListener('leonetlab:theme-transition-end', pendingShellEndHandler, { once: true })
+        clearSuppressMarkerIntroTimer()
+        suppressMarkerIntroTimer = window.setTimeout(() => {
+          if (pendingShellEndHandler) {
+            window.removeEventListener('leonetlab:theme-transition-end', pendingShellEndHandler)
+            pendingShellEndHandler = null
+          }
+          releaseMarkerIntroSuppression()
+        }, 1050)
+      }
+      else {
+        clearSuppressMarkerIntroTimer()
+        suppressMarkerIntroTimer = window.setTimeout(releaseMarkerIntroSuppression, 120)
+        void requestDashboardPulse('route')
+      }
       return
     }
     await wait(16)
   }
+  releaseMarkerIntroSuppression()
 }
 
 const unregisterShellSwapHooks = registerShellSwapHooks({
   async onBeforeSwap() {
     if (globePhase.value === 'slot') {
+      clearSuppressMarkerIntroTimer()
+      suppressMarkerIntro.value = true
       shellGlobeParked.value = true
       await nextTick()
     }
@@ -405,7 +469,7 @@ function handleHandoffTransitionEnd(event: TransitionEvent) {
   handleIntroAfterLeave()
 }
 
-const pageTransitionProps = computed(() => appStore.disablePageAnimation
+const pageTransitionProps = computed(() => motionReduced.value
   ? { css: false as const }
   : {
       enterActiveClass: 'lnl-page-enter-active',
@@ -553,12 +617,19 @@ async function finishIntro() {
 function scheduleDashboardReveal() {
   if (componentUnmounting)
     return
-  introRevealActive.value = true
-  if (introRevealTimer !== null)
+  if (introRevealTimer !== null) {
     window.clearTimeout(introRevealTimer)
-  introRevealTimer = window.setTimeout(() => {
+    introRevealTimer = null
+  }
+  if (!motionReduced.value) {
+    introRevealActive.value = true
+    introRevealTimer = window.setTimeout(() => {
+      introRevealActive.value = false
+    }, 680)
+  }
+  else {
     introRevealActive.value = false
-  }, 1000)
+  }
 
   if (ambientStartTimer !== null)
     window.clearTimeout(ambientStartTimer)
@@ -686,6 +757,8 @@ watch(motionReduced, (reduced) => {
 
 onUnmounted(() => {
   unregisterShellSwapHooks()
+  clearPendingShellEndHandler()
+  clearSuppressMarkerIntroTimer()
   componentUnmounting = true
   pendingFrameResolvers.forEach((resolve, frame) => {
     window.cancelAnimationFrame(frame)
@@ -707,13 +780,17 @@ onUnmounted(() => {
     window.clearTimeout(introRevealTimer)
   if (ambientStartTimer !== null)
     window.clearTimeout(ambientStartTimer)
+  clearSuppressMarkerIntroTimer()
   destroyInitManager()
 })
 </script>
 
 <template>
   <Provider>
-    <Background v-if="appShellMounted && !appStore.isEditorial" :paused="!ambientAnimationReady" />
+    <Background
+      v-if="appShellMounted && (!appStore.isEditorial || (appStore.backgroundEnabled && Boolean(appStore.currentBackgroundUrl)))"
+      :paused="!ambientAnimationReady"
+    />
     <LoadingCover
       v-if="showLaunch"
       :class="introLeaving ? 'lnl-intro-exit-leave-active lnl-intro-exit-leave-to' : ''"
@@ -722,7 +799,7 @@ onUnmounted(() => {
     />
     <div
       id="lnl-globe-parking"
-      class="sr-only pointer-events-none fixed left-0 top-0 h-0 w-0 overflow-hidden opacity-0"
+      class="invisible pointer-events-none fixed -left-[9999px] -top-[9999px] h-[360px] w-[360px] overflow-hidden opacity-0"
       aria-hidden="true"
     />
     <!-- The one COBE engine stays in a persistent fixed stage from the
@@ -730,6 +807,7 @@ onUnmounted(() => {
          canvas into the dashboard only after both rectangles match. -->
     <Teleport v-if="globePhase !== 'none'" :to="globeTeleportTarget">
       <NodeEarthGlobe
+        ref="globeRef"
         :variant="globeVariant"
         :interactive="globePhase === 'slot' && !shellGlobeParked"
         :show-markers="globePhase === 'slot' && !shellGlobeParked"
@@ -739,6 +817,7 @@ onUnmounted(() => {
         :handoff-active="globePhase === 'intro-stage' || globePhase === 'flight'"
         :dashboard-pulse-id="dashboardPulseId"
         :dashboard-pulse-origin="dashboardPulseOrigin"
+        :suppress-marker-intro="suppressMarkerIntro"
       />
     </Teleport>
     <div
@@ -751,9 +830,9 @@ onUnmounted(() => {
       :style="flightShellStyle"
       aria-hidden="true"
     />
-    <EditorialHeader v-if="appShellMounted && appStore.isEditorial" :class="{ 'lnl-reveal-header': introRevealActive, 'lnl-header-staged': !introComplete }" />
-    <Header v-else-if="appShellMounted" :class="{ 'lnl-reveal-header': introRevealActive, 'lnl-header-staged': !introComplete }" />
-    <main v-if="appShellMounted" class="flex-1">
+    <EditorialHeader v-if="appShellMounted && appStore.isEditorial" :inert="!introComplete" :class="{ 'lnl-reveal-header': introRevealActive, 'lnl-header-staged': !introComplete }" />
+    <Header v-else-if="appShellMounted" :inert="!introComplete" :class="{ 'lnl-reveal-header': introRevealActive, 'lnl-header-staged': !introComplete }" />
+    <main v-if="appShellMounted" class="flex-1" :inert="!introComplete">
       <div
         class="lnl-shell mx-auto"
         :class="[
@@ -772,12 +851,13 @@ onUnmounted(() => {
     </main>
     <VisitorInfoCard
       v-if="appShellMounted && footerReady && appStore.visitorInfoCardEnabled"
+      :inert="!introComplete"
       :intro-complete="introComplete"
       :present-on-ready="true"
     />
-    <EditorialFooter v-if="appShellMounted && footerReady && appStore.isEditorial" />
-    <Footer v-else-if="appShellMounted && footerReady" />
-    <AppearancePopover v-if="appShellMounted" />
+    <EditorialFooter v-if="appShellMounted && footerReady && appStore.isEditorial" :inert="!introComplete" />
+    <Footer v-else-if="appShellMounted && footerReady" :inert="!introComplete" />
+    <AppearancePopover v-if="appShellMounted" :inert="!introComplete" />
     <Toaster rich-colors close-button position="top-center" />
   </Provider>
 </template>
@@ -798,13 +878,12 @@ onUnmounted(() => {
 }
 
 #lnl-globe-flight-shell.is-intro-stage {
-  animation: lnl-globe-stage-in 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: lnl-globe-stage-in 760ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 #lnl-globe-flight-shell.is-flight {
   animation: none;
   opacity: 1;
-  filter: none;
   transition: transform 1080ms cubic-bezier(0.2, 0.78, 0.2, 1);
 }
 
@@ -816,12 +895,10 @@ onUnmounted(() => {
 @keyframes lnl-globe-stage-in {
   from {
     opacity: 0;
-    filter: blur(14px);
     transform: translate3d(-10px, 8px, 0) scale(0.94);
   }
   to {
     opacity: 1;
-    filter: blur(0);
     transform: none;
   }
 }

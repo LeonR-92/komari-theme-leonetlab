@@ -173,7 +173,10 @@ export function getDaysUntilExpired(expiredAt: string | number | null | undefine
   if (!expiredDate.isValid() || expiredDate.year() <= 1970)
     return null
 
-  return Math.round(expiredDate.diff(now, 'day', true))
+  const diffMs = expiredDate.valueOf() - now.valueOf()
+  if (diffMs <= 0)
+    return Math.floor(diffMs / 86_400_000)
+  return Math.ceil(diffMs / 86_400_000)
 }
 
 /**
@@ -320,14 +323,17 @@ export function parseTags(tags: string | undefined): Array<{ text: string, color
   if (!tags || tags.trim() === '')
     return []
 
-  const tagList = tags.split(';').filter(tag => tag.trim() !== '')
+  const tagList = tags
+    .split(';')
+    .map(tag => tag.trim())
+    .filter(Boolean)
 
   return tagList.map((tag, index) => {
     const { text, color } = parseTagWithColor(tag)
     const defaultColor = TAG_COLORS[index % TAG_COLORS.length] ?? 'blue'
     const resolvedColor = color ?? defaultColor
     return {
-      text,
+      text: text.trim(),
       color: resolvedColor,
       hex: getTagColorHex(resolvedColor),
     }

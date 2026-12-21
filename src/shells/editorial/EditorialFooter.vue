@@ -1,30 +1,13 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useAppStore } from '@/stores/app'
-import { getSharedApi } from '@/utils/api'
 
 const appStore = useAppStore()
 const buildVersion = __BUILD_VERSION__
-const versionInfo = ref<{ version: string, hash: string }>({ version: '', hash: '' })
-let unmounted = false
+const versionInfo = computed(() => appStore.serverVersion ?? { version: '', hash: '' })
 
-onMounted(async () => {
-  try {
-    const info = await getSharedApi().getVersion()
-    if (!unmounted && info && typeof info.version === 'string') {
-      versionInfo.value = {
-        version: info.version,
-        hash: typeof info.hash === 'string' ? info.hash : '',
-      }
-    }
-  }
-  catch {
-    // Version lookup is optional; colophon keeps rendering.
-  }
-})
-
-onBeforeUnmount(() => {
-  unmounted = true
+onMounted(() => {
+  void appStore.loadServerVersion()
 })
 </script>
 
@@ -83,6 +66,8 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .ed-footer {
+  position: relative;
+  z-index: 1;
   margin-top: 40px;
   padding-bottom: var(--lnl-safe-bottom, env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--ed-line);

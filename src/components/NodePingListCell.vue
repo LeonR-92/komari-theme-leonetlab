@@ -27,11 +27,13 @@ const {
         <DataTooltip
           v-for="bar in latencyRenderBars"
           :key="bar.key"
+          portal
+          touch-mode="ignore"
           placement="top"
           :content="bar.tooltip"
           class="block h-full min-w-0 w-full"
         >
-          <span data-node-ping-bar class="block h-full min-w-[2px] w-full origin-bottom rounded-[1px] transition-transform hover:scale-y-150" :class="bar.className" />
+          <span data-node-ping-bar class="block h-full min-w-[2px] w-full origin-bottom rounded-[1px] transition-transform motion-reduce:transition-none hover:scale-y-150" :class="bar.className" />
         </DataTooltip>
       </div>
     </div>
@@ -43,11 +45,13 @@ const {
         <DataTooltip
           v-for="bar in lossRenderBars"
           :key="bar.key"
+          portal
+          touch-mode="ignore"
           placement="top"
           :content="bar.tooltip"
           class="block h-full min-w-0 w-full"
         >
-          <span data-node-ping-bar class="block h-full min-w-[2px] w-full origin-bottom rounded-[1px] transition-transform hover:scale-y-150" :class="bar.className" />
+          <span data-node-ping-bar class="block h-full min-w-[2px] w-full origin-bottom rounded-[1px] transition-transform motion-reduce:transition-none hover:scale-y-150" :class="bar.className" />
         </DataTooltip>
       </div>
     </div>

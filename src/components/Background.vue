@@ -22,7 +22,11 @@ const themeTransitioning = ref(false)
 const showBackground = computed(() => appStore.backgroundEnabled)
 const currentUrl = computed(() => showBackground.value ? appStore.currentBackgroundUrl : '')
 const backgroundType = computed(() => appStore.backgroundType)
-const hasCustomBackground = computed(() => showBackground.value && !!currentUrl.value)
+const hasCustomBackground = computed(() =>
+  showBackground.value
+  && !!currentUrl.value
+  && !(backgroundType.value === 'video' && saveData),
+)
 const showBackgroundOverlay = computed(() => hasCustomBackground.value && appStore.backgroundOverlay > 0)
 
 const backgroundStyle = computed(() => {
@@ -60,7 +64,7 @@ const showMediaBackground = computed(() =>
   hasCustomBackground.value && !hasError.value && (backgroundType.value === 'video' || showLoadedBackground.value),
 )
 
-const showDefaultBackground = computed(() => !hasCustomBackground.value)
+const showDefaultBackground = computed(() => !hasCustomBackground.value && !appStore.isEditorial)
 const defaultBackgroundPaused = computed(() => props.paused
   || motionReduced.value
   || saveData
@@ -195,7 +199,7 @@ onUnmounted(() => {
 
 <template>
   <div class="background-container" :style="backgroundContainerStyle">
-    <Transition name="fade">
+    <Transition name="fade" :css="!motionReduced">
       <div
         v-if="showDefaultBackground"
         class="lnl-background"
@@ -205,13 +209,13 @@ onUnmounted(() => {
         <div class="lnl-background-ocean" />
       </div>
     </Transition>
-    <Transition name="fade">
+    <Transition name="fade" :css="!motionReduced">
       <div v-if="showLoadingBackground" class="background-loading" />
     </Transition>
-    <Transition name="fade">
+    <Transition name="fade" :css="!motionReduced">
       <div v-if="showFallbackBackground" class="background-loading" />
     </Transition>
-    <Transition name="fade">
+    <Transition name="fade" :css="!motionReduced">
       <div v-if="showMediaBackground" class="background-media" :style="backgroundStyle">
         <div
           v-if="backgroundType === 'image'"

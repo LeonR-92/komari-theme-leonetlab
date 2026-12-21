@@ -43,6 +43,8 @@ export interface NodeData {
   traffic_limit_type: TrafficLimitType
   traffic_cycle_mode?: string
   traffic_reset_day?: number
+  traffic_fixed_days?: number
+  traffic_cycle_anchor?: string | null
   traffic_timezone?: string
   created_at: string
   updated_at: string
@@ -98,6 +100,8 @@ interface StatusData {
   net_out: number
   net_total_up: number
   net_total_down: number
+  traffic_cycle_mode?: string
+  traffic_fixed_days?: number
   traffic_cycle_start?: string | null
   traffic_cycle_end?: string | null
   traffic_calibrated?: boolean
@@ -117,6 +121,7 @@ const useNodesStore = defineStore('nodes', () => {
   const initialized = ref(false)
   const wsConnectionState = ref<WsConnectionState>('disconnected')
   const wsReconnectAttempts = ref<number>(0)
+  const activeTransport = ref<'websocket' | 'http' | null>(null)
   let lastEarthSnapshotAt = 0
 
   // ===== 计算属性 =====
@@ -189,8 +194,10 @@ const useNodesStore = defineStore('nodes', () => {
       hidden: client.hidden,
       traffic_limit: client.traffic_limit,
       traffic_limit_type: client.traffic_limit_type as TrafficLimitType,
-      traffic_cycle_mode: client.traffic_cycle_mode,
+      traffic_cycle_mode: client.traffic_cycle_mode || client.traffic_mode,
       traffic_reset_day: client.traffic_reset_day,
+      traffic_fixed_days: client.traffic_fixed_days,
+      traffic_cycle_anchor: client.traffic_cycle_anchor ?? client.traffic_start,
       traffic_timezone: client.traffic_timezone,
       created_at: client.created_at,
       updated_at: client.updated_at,
@@ -248,6 +255,8 @@ const useNodesStore = defineStore('nodes', () => {
       net_out: status.net_out,
       net_total_up: status.net_total_up,
       net_total_down: status.net_total_down,
+      traffic_cycle_mode: status.traffic_cycle_mode || node.traffic_cycle_mode,
+      traffic_fixed_days: status.traffic_fixed_days ?? node.traffic_fixed_days,
       traffic_cycle_start: status.traffic_cycle_start,
       traffic_cycle_end: status.traffic_cycle_end,
       traffic_calibrated: status.traffic_calibrated,
@@ -280,6 +289,8 @@ const useNodesStore = defineStore('nodes', () => {
       net_out: status.net_out,
       net_total_up: status.net_total_up,
       net_total_down: status.net_total_down,
+      traffic_cycle_mode: status.traffic_cycle_mode || status.traffic_mode,
+      traffic_fixed_days: status.traffic_fixed_days,
       traffic_cycle_start: status.traffic_cycle_start,
       traffic_cycle_end: status.traffic_cycle_end,
       traffic_calibrated: status.traffic_calibrated,
@@ -357,18 +368,27 @@ const useNodesStore = defineStore('nodes', () => {
    * 按 weight 升序排序节点（weight 越小越靠前）
    */
   function sortNodesByWeight(): void {
-    nodes.value.sort((a, b) => a.weight - b.weight)
+    nodes.value.sort((a, b) => {
+      const weightDiff = (a.weight ?? 0) - (b.weight ?? 0)
+      if (weightDiff !== 0)
+        return weightDiff
+      return a.name.localeCompare(b.name, 'zh-CN', { numeric: true, sensitivity: 'base' })
+    })
   }
 
   /**
    * 更新节点状态（实时更新）
    */
-  function updateNodeStatuses(statuses: Record<string, NodeStatus>): void {
+  function updateNodeStatuses(statuses: Record<string, NodeStatus> | null | undefined): void {
+    if (!statuses || typeof statuses !== 'object')
+      return
     let hasChanges = false
     const nextNodes = [...nodes.value]
     const indexByUuid = new Map(nextNodes.map((node, index) => [node.uuid, index]))
+    const reportedUuids = new Set<string>()
 
     Object.entries(statuses).forEach(([uuid, status]) => {
+      reportedUuids.add(uuid)
       const index = indexByUuid.get(uuid)
       if (index === undefined)
         return
@@ -381,6 +401,24 @@ const useNodesStore = defineStore('nodes', () => {
       hasChanges = true
     })
 
+    // 后端重启后内存状态表可能暂缺未重连节点；将此前在线但本次全量快照缺失的节点回落为离线。
+    for (let index = 0; index < nextNodes.length; index++) {
+      const node = nextNodes[index]
+      if (node && node.online && !reportedUuids.has(node.uuid)) {
+        nextNodes[index] = {
+          ...node,
+          online: false,
+          cpu: 0,
+          net_in: 0,
+          net_out: 0,
+          load: 0,
+          load5: 0,
+          load15: 0,
+        }
+        hasChanges = true
+      }
+    }
+
     if (hasChanges) {
       nodes.value = nextNodes
       refreshEarthNodes()
@@ -390,12 +428,13 @@ const useNodesStore = defineStore('nodes', () => {
   /**
    * 更新节点基本信息
    */
-  function updateNodeClients(clients: Record<string, Client>): void {
-    const newUuids = new Set(Object.keys(clients))
+  function updateNodeClients(clients: Record<string, Client> | Client[] | null | undefined): void {
+    const normalizedClients = normalizeUuidCollection(clients)
+    const newUuids = new Set(Object.keys(normalizedClients))
     const indexByUuid = new Map(nodes.value.map((node, index) => [node.uuid, index]))
 
     // 更新现有节点信息或添加新节点
-    Object.entries(clients).forEach(([uuid, client]) => {
+    Object.entries(normalizedClients).forEach(([uuid, client]) => {
       const index = indexByUuid.get(uuid)
 
       if (index !== undefined) {
@@ -405,6 +444,9 @@ const useNodesStore = defineStore('nodes', () => {
           return
 
         const baseNode = createNodeFromClient(client)
+        const nextTrafficCycleMode = ('traffic_cycle_mode' in client || 'traffic_mode' in client)
+          ? (client.traffic_cycle_mode || client.traffic_mode)
+          : (!client.traffic_reset_day && !client.traffic_fixed_days && !currentNode.traffic_cycle_start ? '' : currentNode.traffic_cycle_mode)
         nodes.value[index] = updateNodeStatus(baseNode, {
           online: currentNode.online,
           time: currentNode.time,
@@ -424,6 +466,11 @@ const useNodesStore = defineStore('nodes', () => {
           net_out: currentNode.net_out,
           net_total_up: currentNode.net_total_up,
           net_total_down: currentNode.net_total_down,
+          traffic_cycle_mode: nextTrafficCycleMode,
+          traffic_fixed_days: client.traffic_fixed_days ?? currentNode.traffic_fixed_days,
+          traffic_cycle_start: currentNode.traffic_cycle_start,
+          traffic_cycle_end: currentNode.traffic_cycle_end,
+          traffic_calibrated: currentNode.traffic_calibrated,
           process: currentNode.process,
           connections: currentNode.connections,
           connections_udp: currentNode.connections_udp,
@@ -464,6 +511,10 @@ const useNodesStore = defineStore('nodes', () => {
     }
   }
 
+  function setActiveTransport(mode: 'websocket' | 'http' | null): void {
+    activeTransport.value = mode
+  }
+
   /**
    * 清空所有节点数据
    */
@@ -480,6 +531,7 @@ const useNodesStore = defineStore('nodes', () => {
     initialized,
     wsConnectionState,
     wsReconnectAttempts,
+    activeTransport,
     // 计算属性
     onlineCount,
     totalCount,
@@ -491,6 +543,7 @@ const useNodesStore = defineStore('nodes', () => {
     updateNodeClients,
     sortNodesByWeight,
     updateWsState,
+    setActiveTransport,
     clearNodes,
   }
 })

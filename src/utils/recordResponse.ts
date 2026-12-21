@@ -13,8 +13,17 @@ export function normalizeRecordCollection<T>(
   if (!records || typeof records !== 'object')
     return []
 
-  if (uuid && Array.isArray(records[uuid]))
-    return records[uuid]
+  if (uuid) {
+    if (Object.hasOwn(records, uuid))
+      return Array.isArray(records[uuid]) ? records[uuid] : []
+
+    // 当记录按 UUID 分组但目标节点无数据时，仅回退匹配显式标注 client === uuid 的记录，避免串入其他节点历史。
+    return Object.values(records).flatMap((item) => {
+      if (!Array.isArray(item))
+        return []
+      return item.filter(entry => entry && typeof entry === 'object' && (entry as { client?: unknown }).client === uuid)
+    })
+  }
 
   return Object.values(records).flatMap(item => Array.isArray(item) ? item : [])
 }

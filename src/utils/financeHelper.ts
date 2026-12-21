@@ -52,8 +52,11 @@ interface ExchangeRatesCache {
 
 const CACHE_KEY = 'komari_finance_exchange_rates_cny_v1'
 const MONTH_DAYS = 30
+const EXCHANGE_RATE_FALLBACK_RETRY_MS = 60_000
 let pendingExchangeRateRequest: Promise<ExchangeRateResult> | null = null
 let resolvedExchangeRateResult: ExchangeRateResult | null = null
+let resolvedExchangeRateDateKey = ''
+let resolvedExchangeRateRetryAfter = 0
 
 export const DEFAULT_EXCHANGE_RATES = Object.fromEntries(
   Object.entries(FINANCE_CURRENCY_CONFIG).map(([currency, config]) => [currency, config.rate]),
@@ -178,6 +181,10 @@ export function shouldExcludeFreeNodes(): boolean {
   return value === null ? true : value === 'true'
 }
 
+export function setExcludeFreeNodes(exclude: boolean): void {
+  setLocalStorageItem('fin_exclude_free', String(exclude))
+}
+
 export function hasStoredFinanceCurrency(): boolean {
   const stored = getLocalStorageItem('fin_currency')
   return Boolean(stored && resolveCurrency(stored))
@@ -236,6 +243,11 @@ export function calculateMonthlyAverageCostCNY(
   const billingCycle = Number(node.billing_cycle)
   if (!Number.isFinite(billingCycle) || billingCycle <= 0)
     return 0
+
+  const cycleType = parseBillingCycleType(billingCycle)
+  const sourceMonths = BILLING_CYCLE_MONTHS[cycleType]
+  if (sourceMonths && sourceMonths > 0)
+    return priceCNY / sourceMonths
 
   return priceCNY / billingCycle * MONTH_DAYS
 }
@@ -469,15 +481,24 @@ function formatExactMoney(amount: number): string {
 }
 
 export async function getDailyExchangeRates(): Promise<ExchangeRateResult> {
-  if (resolvedExchangeRateResult)
+  const today = getTodayDateKey()
+  const isFresh = resolvedExchangeRateResult !== null
+    && resolvedExchangeRateDateKey === today
+    && (resolvedExchangeRateRetryAfter === 0 || Date.now() < resolvedExchangeRateRetryAfter)
+  if (isFresh && resolvedExchangeRateResult)
     return resolvedExchangeRateResult
   if (pendingExchangeRateRequest)
     return pendingExchangeRateRequest
 
   pendingExchangeRateRequest = loadDailyExchangeRates()
   try {
-    resolvedExchangeRateResult = await pendingExchangeRateRequest
-    return resolvedExchangeRateResult
+    const result = await pendingExchangeRateRequest
+    resolvedExchangeRateResult = result
+    resolvedExchangeRateDateKey = today
+    resolvedExchangeRateRetryAfter = result.source === 'default' || result.source === 'stale-cache'
+      ? Date.now() + EXCHANGE_RATE_FALLBACK_RETRY_MS
+      : 0
+    return result
   }
   finally {
     pendingExchangeRateRequest = null
@@ -602,22 +623,29 @@ function writeCachedExchangeRates(rates: ExchangeRates, date: string): void {
   setLocalStorageItem(CACHE_KEY, JSON.stringify(cache))
 }
 
-function sanitizeExchangeRates(rates: unknown): ExchangeRates | null {
+const REQUIRED_CORE_CURRENCIES: readonly CurrencyCode[] = ['USD', 'EUR', 'GBP', 'JPY', 'HKD']
+
+export function sanitizeExchangeRates(rates: unknown): ExchangeRates | null {
   if (!rates || typeof rates !== 'object')
     return null
 
   const record = rates as Record<string, unknown>
   const result = { CNY: 1 } as ExchangeRates
 
+  for (const currency of REQUIRED_CORE_CURRENCIES) {
+    const value = Number(record[currency])
+    if (!Number.isFinite(value) || value <= 0)
+      return null
+  }
+
   for (const currency of SUPPORTED_FINANCE_CURRENCIES) {
     if (currency === 'CNY')
       continue
 
     const value = Number(record[currency])
-    if (!Number.isFinite(value) || value <= 0)
-      return null
-
-    result[currency] = value
+    result[currency] = Number.isFinite(value) && value > 0
+      ? value
+      : DEFAULT_EXCHANGE_RATES[currency]
   }
 
   return result

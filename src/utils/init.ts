@@ -39,16 +39,23 @@ class InitManager {
   private pollTimer: ReturnType<typeof setInterval> | null = null
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private isPolling = false
+  private isConnectingWs = false
   private isInitialized = false
+  private initPromise: Promise<void> | null = null
   private destroyed = false
   private redirectingToAdmin = false
-  private useWebSocket: boolean | null = null // 根据主题配置决定
+  private configuredUseWebSocket = true
+  private useWebSocket: boolean | null = null // 当前会话是否尝试 WS（断线回落后可在联网/久歇后尝试恢复）
+  private currentPollIntervalMs = 0
+  private lastWsFallbackAt = 0
   private wsCloseUnsubscribe: (() => void) | null = null
   private wsErrorUnsubscribe: (() => void) | null = null
+  private resumeListenersAttached = false
   /** POST 轮询连续失败次数（达到 postFailureThreshold 才亮错误） */
   private consecutivePollFailures = 0
   /** 节点静态信息不随实时状态高频刷新，避免每位访客持续放大服务端负载。 */
   private lastClientRefreshAt = 0
+  private lastVisibilityCatchUpAt = 0
   constructor(config: InitConfig = {}) {
     this.config = { ...DEFAULT_CONFIG, ...config }
     this.rpc = getSharedRpc()
@@ -73,7 +80,20 @@ class InitManager {
       console.warn('[InitManager] Already initialized')
       return
     }
+    if (this.initPromise) {
+      return this.initPromise
+    }
 
+    this.initPromise = this.runInit(onPublicSettingsReady)
+    try {
+      await this.initPromise
+    }
+    finally {
+      this.initPromise = null
+    }
+  }
+
+  private async runInit(onPublicSettingsReady?: () => void | Promise<void>): Promise<void> {
     try {
       // 公开设置决定首访/骨架，应尽早提交到 UI；健康检查继续并行，
       // 不再让一个慢 ping 阻塞首帧和首访封面。
@@ -82,23 +102,57 @@ class InitManager {
         error => error,
       )
       await this.fetchPublicSettings()
-      if (this.destroyed)
+      if (this.destroyed || this.redirectingToAdmin)
         return
+
+      // 私有站点先确认登录态再挂载业务壳与子节点请求，避免未鉴权预请求闪屏。
+      const isPrivateSite = this.appStore.publicSettings?.private_site === true
+      if (isPrivateSite) {
+        await this.fetchUserInfo()
+        if (this.destroyed || this.redirectingToAdmin)
+          return
+        if (!this.appStore.isLoggedIn) {
+          this.redirectToAdminForAuth()
+          return
+        }
+      }
+
       await onPublicSettingsReady?.()
-      if (this.destroyed)
+      if (this.destroyed || this.redirectingToAdmin)
         return
 
       // 健康检查、用户状态和节点数据互不依赖。公开设置一旦绘制，
       // 三者立即并行，避免慢 ping 串行阻塞节点首屏。
-      const [healthError] = await Promise.all([
+      let nodesLoaded = false
+      const [healthError, nodesError] = await Promise.all([
         healthPromise,
-        this.fetchUserInfo(),
-        this.fetchNodesData(),
+        this.fetchNodesData().then<unknown>(
+          () => {
+            nodesLoaded = true
+            return null
+          },
+          error => error,
+        ),
+        isPrivateSite ? Promise.resolve() : this.fetchUserInfo(),
       ])
-      if (this.destroyed)
+      if (this.destroyed || this.redirectingToAdmin)
         return
-      if (healthError)
+
+      if (this.appStore.publicSettings?.private_site && !this.appStore.isLoggedIn) {
+        this.redirectToAdminForAuth()
+        return
+      }
+
+      if (nodesLoaded) {
+        // 节点数据已真实拉通，不因慢 ping 超时误亮错误横幅。
+        this.appStore.connectionError = false
+      }
+      else if (nodesError) {
+        throw nodesError
+      }
+      else if (healthError) {
         throw healthError
+      }
 
       this.ensureRuntimeUpdatesStarted()
     }
@@ -113,6 +167,18 @@ class InitManager {
       this.ensureRuntimeUpdatesStarted()
       throw error
     }
+  }
+
+  private redirectToAdminForAuth(): void {
+    if (this.destroyed || this.redirectingToAdmin)
+      return
+    console.warn('[InitManager] Private site or expired session detected, redirecting to /admin')
+    this.redirectingToAdmin = true
+    this.stopPolling()
+    this.clearReconnectTimer()
+    this.appStore.updateLoginState(false)
+    this.appStore.loading = false
+    location.href = '/admin'
   }
 
   /**
@@ -131,11 +197,7 @@ class InitManager {
       if (this.destroyed)
         return
       if (error instanceof RpcError && error.code === 401) {
-        console.warn('[InitManager] Private site detected, redirecting to /admin')
-        this.redirectingToAdmin = true
-        this.appStore.updateLoginState(false)
-        this.appStore.loading = false
-        location.href = '/admin'
+        this.redirectToAdminForAuth()
         // 跳转前必须中止后续初始化，避免继续发送 fetchPublicSettings 等请求
         throw new Error('[InitManager] Initialization aborted: redirecting to /admin')
       }
@@ -204,6 +266,10 @@ class InitManager {
     catch (error) {
       if (this.destroyed)
         return
+      if (error instanceof RpcError && error.code === 401) {
+        this.redirectToAdminForAuth()
+        return
+      }
       console.error('[InitManager] Failed to fetch nodes data:', error)
       throw error
     }
@@ -217,22 +283,26 @@ class InitManager {
       return
     // 根据主题配置决定初始连接模式
     const configuredMode = this.appStore.rpcTransportMode
-    this.useWebSocket = configuredMode === 'websocket'
+    this.configuredUseWebSocket = configuredMode === 'websocket'
+    this.useWebSocket = this.configuredUseWebSocket
     this.clearReconnectTimer()
+
+    const client = this.rpc.getClient()
+    // 建连/重连退避期先维持 HTTP，待 WS 握手与 ping 确认就绪后再切换，避免并发 RPC 绕过退避。
+    client.setTransport(false)
+    this.nodesStore.setActiveTransport('http')
 
     if (this.useWebSocket) {
       // 尝试建立 WebSocket 连接
-      this.connectWebSocket()
+      void this.connectWebSocket()
     }
     else {
-      // HTTP 模式：直接设置 RPC 客户端为 HTTP 模式
-      const client = this.rpc.getClient()
-      client.setTransport(false)
       this.nodesStore.updateWsState('disconnected', this.config.wsMaxReconnectAttempts)
     }
 
     // 开始轮询（作为 WebSocket 的补充或备选方案）
     this.startPolling()
+    this.attachResumeListeners()
   }
 
   private ensureRuntimeUpdatesStarted(): void {
@@ -247,22 +317,24 @@ class InitManager {
    * 建立 WebSocket 连接
    */
   private async connectWebSocket(): Promise<void> {
-    // 如果已回落到 POST 模式或配置为 HTTP 模式，不再尝试 WebSocket
-    if (this.destroyed || this.useWebSocket === false) {
+    // 如果已回落到 POST 模式、配置为 HTTP 模式或正在建连，不再重复发起
+    if (this.destroyed || this.redirectingToAdmin || this.useWebSocket === false || this.isConnectingWs) {
       return
     }
 
+    this.isConnectingWs = true
     const client = this.rpc.getClient()
-
-    // 切换到 WebSocket 模式
-    client.setTransport(true)
     this.nodesStore.updateWsState('connecting', this.nodesStore.wsReconnectAttempts)
 
     try {
-      // 使用 ping 验证连接，10 秒超时
+      // 使用 ping 验证连接，10 秒超时（验证期间轮询仍安全走 HTTP）
       await client.ensureWebSocketConnectedWithPing(10000)
-      if (this.destroyed)
+      if (this.destroyed || this.redirectingToAdmin || this.useWebSocket !== true) {
+        client.close()
         return
+      }
+      client.setTransport(true)
+      this.nodesStore.setActiveTransport('websocket')
       this.nodesStore.updateWsState('connected', 0)
       this.clearReconnectTimer()
 
@@ -273,11 +345,16 @@ class InitManager {
       this.monitorWebSocketConnection()
     }
     catch (error) {
-      if (this.destroyed)
+      if (this.destroyed || this.redirectingToAdmin)
         return
+      client.setTransport(false)
+      this.nodesStore.setActiveTransport('http')
       console.error('[InitManager] WebSocket connection failed:', error)
       this.nodesStore.updateWsState('disconnected')
       this.scheduleReconnect()
+    }
+    finally {
+      this.isConnectingWs = false
     }
   }
 
@@ -302,10 +379,13 @@ class InitManager {
         url,
       })
 
-      if (this.useWebSocket !== true || manuallyClosed) {
+      if (this.useWebSocket !== true || manuallyClosed || this.isConnectingWs) {
         return
       }
 
+      // 断线期间切回 HTTP 保障实时数据不中断，由退避定时器独占重连
+      client.setTransport(false)
+      this.nodesStore.setActiveTransport('http')
       this.nodesStore.updateWsState('disconnected')
       this.scheduleReconnect()
     })
@@ -321,11 +401,19 @@ class InitManager {
    * 安排重连
    */
   private scheduleReconnect(): void {
-    if (this.destroyed || this.useWebSocket !== true) {
+    if (this.destroyed || this.redirectingToAdmin || this.useWebSocket !== true) {
       return
     }
 
     if (this.reconnectTimer) {
+      return
+    }
+
+    // 后台标签页或设备离线时不消耗有限的重连次数，等待前台恢复或重新联网再重连。
+    if (
+      (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+      || (typeof navigator !== 'undefined' && navigator.onLine === false)
+    ) {
       return
     }
 
@@ -338,17 +426,12 @@ class InitManager {
       return
     }
 
-    // 首次失败时显示提示
-    // if (attempts === 0) {
-    //   window.$message?.error('WebSocket 建立失败，正在尝试重连。')
-    // }
-
     this.nodesStore.updateWsState('reconnecting', attempts + 1)
 
     this.reconnectTimer = setTimeout(async () => {
       this.reconnectTimer = null
 
-      if (this.destroyed || this.useWebSocket !== true) {
+      if (this.destroyed || this.redirectingToAdmin || this.useWebSocket !== true) {
         return
       }
 
@@ -371,8 +454,10 @@ class InitManager {
     if (this.destroyed)
       return
     this.useWebSocket = false
+    this.lastWsFallbackAt = Date.now()
     this.clearReconnectTimer()
     this.nodesStore.updateWsState('disconnected', this.config.wsMaxReconnectAttempts)
+    this.nodesStore.setActiveTransport('http')
 
     // 关闭 WebSocket 连接
     const client = this.rpc.getClient()
@@ -400,30 +485,121 @@ class InitManager {
       clearInterval(this.pollTimer)
     }
 
+    const intervalMs = this.getPollInterval()
+    this.currentPollIntervalMs = intervalMs
     this.pollTimer = setInterval(() => {
       this.poll()
-    }, this.getPollInterval())
+    }, intervalMs)
+  }
+
+  private handleResume = (event?: Event): void => {
+    if (this.destroyed || this.redirectingToAdmin)
+      return
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+      return
+    if (typeof navigator !== 'undefined' && navigator.onLine === false)
+      return
+    const now = Date.now()
+    const isOnlineEvent = event?.type === 'online'
+    if (!isOnlineEvent && now - this.lastVisibilityCatchUpAt < 1500)
+      return
+    this.lastVisibilityCatchUpAt = now
+
+    // 若配置为 WebSocket 但此前因断网/休眠临时回落到 HTTP，联网或回落满 60 秒后尝试恢复 WS。
+    if (
+      this.configuredUseWebSocket
+      && this.useWebSocket === false
+      && (isOnlineEvent || now - this.lastWsFallbackAt >= 60_000)
+    ) {
+      this.useWebSocket = true
+      this.nodesStore.updateWsState('disconnected', 0)
+    }
+
+    if (this.useWebSocket === true && this.nodesStore.wsConnectionState !== 'connected' && !this.isConnectingWs) {
+      this.clearReconnectTimer()
+      void this.connectWebSocket()
+    }
+    void this.poll()
+  }
+
+  private attachResumeListeners(): void {
+    if (this.resumeListenersAttached || typeof window === 'undefined' || typeof document === 'undefined')
+      return
+    document.addEventListener('visibilitychange', this.handleResume)
+    window.addEventListener('online', this.handleResume)
+    this.resumeListenersAttached = true
+  }
+
+  private detachResumeListeners(): void {
+    if (!this.resumeListenersAttached || typeof window === 'undefined' || typeof document === 'undefined')
+      return
+    document.removeEventListener('visibilitychange', this.handleResume)
+    window.removeEventListener('online', this.handleResume)
+    this.resumeListenersAttached = false
   }
 
   /**
    * 执行轮询任务
    */
   private async poll(): Promise<void> {
-    if (this.destroyed || this.isPolling) {
+    if (this.destroyed || this.redirectingToAdmin || this.isPolling) {
       return
     }
 
-    // 后台标签页不轮询：不可见时的状态刷新既浪费电量也触发不可见的批量重渲染。
+    // 后台标签页或离线状态不轮询：不可见或断网时的请求只会浪费资源或误报连接故障。
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      return
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       return
     }
 
     this.isPolling = true
 
     try {
+      if (!this.appStore.publicSettings) {
+        await this.fetchPublicSettings()
+        if (this.destroyed || this.redirectingToAdmin)
+          return
+        const recoveredSettings = this.appStore.$state.publicSettings
+        if (recoveredSettings) {
+          await this.fetchUserInfo()
+          if (this.destroyed || this.redirectingToAdmin)
+            return
+          if (recoveredSettings.private_site && !this.appStore.isLoggedIn) {
+            this.redirectToAdminForAuth()
+            return
+          }
+          const nextIntervalMs = this.getPollInterval()
+          if (nextIntervalMs !== this.currentPollIntervalMs) {
+            this.startPolling()
+          }
+          const nextConfiguredWs = this.appStore.rpcTransportMode === 'websocket'
+          if (nextConfiguredWs !== this.configuredUseWebSocket) {
+            this.configuredUseWebSocket = nextConfiguredWs
+            if (!nextConfiguredWs) {
+              this.useWebSocket = false
+              this.clearReconnectTimer()
+              const client = this.rpc.getClient()
+              client.setTransport(false)
+              client.close()
+              this.nodesStore.setActiveTransport('http')
+              this.nodesStore.updateWsState('disconnected', this.config.wsMaxReconnectAttempts)
+            }
+            else if (this.useWebSocket === false) {
+              this.useWebSocket = true
+              this.nodesStore.updateWsState('disconnected', 0)
+              void this.connectWebSocket()
+            }
+          }
+        }
+      }
+
       const shouldRefreshClients = Date.now() - this.lastClientRefreshAt >= CLIENT_METADATA_REFRESH_INTERVAL_MS
       const clientsPromise = shouldRefreshClients
         ? (this.rpc.getNodes() as Promise<Record<string, Client>>).catch((error) => {
+            if (error instanceof RpcError && error.code === 401)
+              throw error
             // 静态信息刷新失败不应阻断已成功返回的实时状态。
             console.warn('[InitManager] Node metadata refresh failed:', error)
             return null
@@ -434,7 +610,7 @@ class InitManager {
         this.rpc.getNodesLatestStatus() as Promise<Record<string, NodeStatus>>,
         clientsPromise,
       ])
-      if (this.destroyed)
+      if (this.destroyed || this.redirectingToAdmin)
         return
 
       if (clientsResult) {
@@ -451,6 +627,10 @@ class InitManager {
     catch (error) {
       if (this.destroyed)
         return
+      if (error instanceof RpcError && error.code === 401) {
+        this.redirectToAdminForAuth()
+        return
+      }
       if (error instanceof RpcError) {
         console.error('[InitManager] Poll RPC error:', error.message)
       }
@@ -480,6 +660,29 @@ class InitManager {
   }
 
   /**
+   * 手动触发一次节点状态立即刷新
+   */
+  async refreshNow(): Promise<void> {
+    if (this.destroyed || this.redirectingToAdmin)
+      return
+    this.lastClientRefreshAt = 0
+    await this.poll()
+  }
+
+  /**
+   * 手动重新尝试建立 WebSocket 长连接
+   */
+  async reconnectWebSocket(): Promise<void> {
+    if (this.destroyed || this.redirectingToAdmin || !this.configuredUseWebSocket)
+      return
+    this.clearReconnectTimer()
+    this.useWebSocket = true
+    this.nodesStore.updateWsState('reconnecting', 0)
+    await this.connectWebSocket()
+    await this.refreshNow()
+  }
+
+  /**
    * 销毁管理器
    */
   destroy(): void {
@@ -488,6 +691,7 @@ class InitManager {
     this.destroyed = true
     this.stopPolling()
     this.clearReconnectTimer()
+    this.detachResumeListeners()
     this.wsCloseUnsubscribe?.()
     this.wsErrorUnsubscribe?.()
     this.wsCloseUnsubscribe = null

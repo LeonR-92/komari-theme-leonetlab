@@ -112,8 +112,8 @@ async function rasterizeIconToPngDataUrl(
 
     const padding = size * (options.paddingRatio ?? 0)
     const box = size - padding * 2
-    const naturalWidth = img.naturalWidth || size
-    const naturalHeight = img.naturalHeight || size
+    const naturalWidth = img.naturalWidth || 512
+    const naturalHeight = img.naturalHeight || 512
     const scale = Math.min(box / naturalWidth, box / naturalHeight)
     const drawWidth = naturalWidth * scale
     const drawHeight = naturalHeight * scale
@@ -204,12 +204,12 @@ function buildDirectManifestIcons(url: string, img?: HTMLImageElement): Manifest
   return entries
 }
 
-async function rasterizeLoadedImage(img: HTMLImageElement): Promise<ManifestIconEntry[] | null> {
+async function rasterizeLoadedImage(img: HTMLImageElement, maskableBg = DEFAULT_MASKABLE_BACKDROP): Promise<ManifestIconEntry[] | null> {
   const [png192, png512, maskable192, maskable512] = await Promise.all([
     rasterizeIconToPngDataUrl(img, 192),
     rasterizeIconToPngDataUrl(img, 512),
-    rasterizeIconToPngDataUrl(img, 192, { paddingRatio: 0.14, backgroundColor: DEFAULT_MASKABLE_BACKDROP }),
-    rasterizeIconToPngDataUrl(img, 512, { paddingRatio: 0.14, backgroundColor: DEFAULT_MASKABLE_BACKDROP }),
+    rasterizeIconToPngDataUrl(img, 192, { paddingRatio: 0.14, backgroundColor: maskableBg }),
+    rasterizeIconToPngDataUrl(img, 512, { paddingRatio: 0.14, backgroundColor: maskableBg }),
   ])
   if (!png192 || !png512)
     return null
@@ -224,10 +224,12 @@ async function rasterizeLoadedImage(img: HTMLImageElement): Promise<ManifestIcon
   return customIcons
 }
 
-async function resolveDefaultFaviconCandidate(defaultFaviconHref: string): Promise<ResolvedIconState | null> {
+async function resolveDefaultFaviconCandidate(defaultFaviconHref: string, maskableBg: string): Promise<ResolvedIconState | null> {
   let customObjectUrl: string | null = null
+  const controller = new AbortController()
+  const timeoutId = window.setTimeout(() => controller.abort(), 6000)
   try {
-    const response = await fetch(defaultFaviconHref, { cache: 'no-cache' })
+    const response = await fetch(defaultFaviconHref, { cache: 'default', signal: controller.signal })
     if (!response.ok)
       return null
 
@@ -246,11 +248,12 @@ async function resolveDefaultFaviconCandidate(defaultFaviconHref: string): Promi
     const blob = new Blob([buffer], { type: contentType })
     customObjectUrl = URL.createObjectURL(blob)
     const img = await loadHtmlImage(customObjectUrl, false)
-    const customIcons = await rasterizeLoadedImage(img)
+    const customIcons = await rasterizeLoadedImage(img, maskableBg)
     if (customIcons) {
+      const maskable192 = customIcons.find(entry => entry.purpose === 'maskable' && entry.sizes === '192x192')
       return {
         icons: customIcons,
-        appleTouchHref: customIcons[0]!.src,
+        appleTouchHref: maskable192?.src ?? customIcons[0]!.src,
         tabIconHref: null,
         isBundledDefault: false,
       }
@@ -267,20 +270,22 @@ async function resolveDefaultFaviconCandidate(defaultFaviconHref: string): Promi
     return null
   }
   finally {
+    window.clearTimeout(timeoutId)
     if (customObjectUrl)
       URL.revokeObjectURL(customObjectUrl)
   }
 }
 
-async function resolveCustomUrlCandidate(url: string, syncTabIcon: boolean): Promise<ResolvedIconState | null> {
+async function resolveCustomUrlCandidate(url: string, syncTabIcon: boolean, maskableBg: string): Promise<ResolvedIconState | null> {
   const isCrossOrigin = new URL(url).origin !== location.origin
   try {
     const img = await loadHtmlImage(url, isCrossOrigin)
-    const customIcons = await rasterizeLoadedImage(img)
+    const customIcons = await rasterizeLoadedImage(img, maskableBg)
     if (customIcons) {
+      const maskable192 = customIcons.find(entry => entry.purpose === 'maskable' && entry.sizes === '192x192')
       return {
         icons: customIcons,
-        appleTouchHref: customIcons[0]!.src,
+        appleTouchHref: maskable192?.src ?? customIcons[0]!.src,
         tabIconHref: syncTabIcon ? url : null,
         isBundledDefault: false,
       }
@@ -312,7 +317,7 @@ async function resolveCustomUrlCandidate(url: string, syncTabIcon: boolean): Pro
   }
 }
 
-async function resolveSiteIcons(brandLogoUrl: string): Promise<ResolvedIconState> {
+async function resolveSiteIcons(brandLogoUrl: string, maskableBg: string): Promise<ResolvedIconState> {
   const defaultFaviconHref = new URL('/favicon.ico', location.origin).href
   const normalizedUrl = new URL(brandLogoUrl || '/favicon.ico', location.origin).href
   const hasExplicitBrandLogo = normalizedUrl !== defaultFaviconHref
@@ -323,13 +328,13 @@ async function resolveSiteIcons(brandLogoUrl: string): Promise<ResolvedIconState
 
   let resolved: ResolvedIconState | null = null
   if (hasExplicitBrandLogo)
-    resolved = await resolveCustomUrlCandidate(normalizedUrl, true)
+    resolved = await resolveCustomUrlCandidate(normalizedUrl, true, maskableBg)
 
   if (!resolved && customHeadIconUrl)
-    resolved = await resolveCustomUrlCandidate(customHeadIconUrl, false)
+    resolved = await resolveCustomUrlCandidate(customHeadIconUrl, false, maskableBg)
 
   if (!resolved)
-    resolved = await resolveDefaultFaviconCandidate(defaultFaviconHref)
+    resolved = await resolveDefaultFaviconCandidate(defaultFaviconHref, maskableBg)
 
   if (!resolved) {
     resolved = {
@@ -380,7 +385,8 @@ export async function syncPwaIdentity(options: PwaIdentityOptions): Promise<void
     return
 
   const runId = ++activeSyncRunId
-  const iconState = await resolveSiteIcons(options.brandLogoUrl)
+  const maskableBg = options.backgroundColor || DEFAULT_MASKABLE_BACKDROP
+  const iconState = await resolveSiteIcons(options.brandLogoUrl, maskableBg)
   if (runId !== activeSyncRunId)
     return
 
@@ -392,11 +398,15 @@ export async function syncPwaIdentity(options: PwaIdentityOptions): Promise<void
   const resolvedDescription = options.description || DEFAULT_MANIFEST_DESCRIPTION
   const manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"]')
 
+  const isDefaultDescription = resolvedDescription === DEFAULT_MANIFEST_DESCRIPTION
+    || resolvedDescription === `${resolvedName} 的实时状态、资源占用与网络质量。`
+
   if (
     iconState.isBundledDefault
     && DEFAULT_BRAND_NAMES.has(resolvedName)
     && (resolvedShortName === DEFAULT_MANIFEST_SHORT_NAME || DEFAULT_BRAND_NAMES.has(resolvedShortName))
-    && resolvedDescription === DEFAULT_MANIFEST_DESCRIPTION
+    && isDefaultDescription
+    && (options.themeColor || '').toLowerCase() === '#04100d'
   ) {
     const staticManifestHref = new URL('/manifest.webmanifest', location.origin).href
     if (manifestLink && manifestLink.href !== staticManifestHref)
@@ -449,8 +459,15 @@ export async function syncPwaIdentity(options: PwaIdentityOptions): Promise<void
 
 export function cleanupPwaIdentity(): void {
   activeSyncRunId += 1
+  lastAppliedSignature = ''
   if (currentManifestBlobUrl) {
     URL.revokeObjectURL(currentManifestBlobUrl)
     currentManifestBlobUrl = null
+  }
+  const manifestLink = typeof document !== 'undefined'
+    ? document.querySelector<HTMLLinkElement>('link[rel="manifest"]')
+    : null
+  if (manifestLink && manifestLink.href.startsWith('blob:')) {
+    manifestLink.setAttribute('href', '/manifest.webmanifest')
   }
 }

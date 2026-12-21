@@ -18,7 +18,7 @@ import {
 } from '@vueuse/core'
 import createGlobe from 'cobe'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { EDITORIAL_ACCENT_COLORS, PALETTE_ACCENT_COLORS, PALETTE_THEME_COLORS, useAppStore } from '@/stores/app'
+import { EDITORIAL_ACCENT_COLORS, EDITORIAL_THEME_COLORS, PALETTE_ACCENT_COLORS, PALETTE_THEME_COLORS, useAppStore } from '@/stores/app'
 import { useNodesStore } from '@/stores/nodes'
 import { getCoordByCode, getCountryCodeFromRegion } from '@/utils/geoHelper'
 import { getGlobeProbe } from '@/utils/globeIntroShared'
@@ -37,6 +37,7 @@ const props = defineProps<{
   handoffActive?: boolean
   dashboardPulseId?: number
   dashboardPulseOrigin?: 'landing' | 'route'
+  suppressMarkerIntro?: boolean
 }>()
 
 // 无头浏览器回归探针：仅当页面预置 window.__lnlGlobeProbe 时记录朝向与
@@ -54,6 +55,8 @@ const canvasRef = ref<HTMLCanvasElement>()
 const dragging = ref(false)
 const themeTransitioning = ref(false)
 const rafAnimating = ref(false)
+const markerIntroSettled = ref(false)
+let markerIntroSettleTimer: ReturnType<typeof window.setTimeout> | null = null
 const { width: containerWidth, height: containerHeight } = useElementSize(containerRef)
 
 const documentVisibility = useDocumentVisibility()
@@ -97,8 +100,12 @@ let phi = DEFAULT_PHI
 let targetPhi = phi
 let theta = INITIAL_THETA
 let targetTheta = INITIAL_THETA
+let velocityPhi = 0
+let velocityTheta = 0
+let lastPointerMoveAt = 0
 let isPointerDown = false
 let activePointerId: number | null = null
+let activePointerType = 'mouse'
 let pointerStartX = 0
 let pointerStartY = 0
 let lastPointerX = 0
@@ -109,6 +116,18 @@ let staticRedrawUntil = 0
 let interactionRotationScale = 1
 let targetInteractionRotationScale = 1
 const POINTER_DRAG_THRESHOLD = 6
+const MAX_INERTIA_VELOCITY = 0.0085
+const INERTIA_VELOCITY_EPSILON = 2e-5
+const ORIENTATION_DAMPING_TAU_MS = 48
+const INERTIA_DECAY_TAU_MS = 210
+
+function toggleRegionFilter(code: string): void {
+  appStore.nodeRegionFilter = appStore.nodeRegionFilter === code ? '' : code
+  if (appStore.nodeRegionFilter) {
+    const section = document.querySelector('.ed-nodes-section, .node-info')
+    section?.scrollIntoView({ behavior: prefersReducedMotion.value ? 'auto' : 'smooth', block: 'start' })
+  }
+}
 
 function normalizePhi(value: number): number {
   const circle = Math.PI * 2
@@ -138,6 +157,8 @@ function resetStoppedView() {
   targetPhi = DEFAULT_PHI
   theta = INITIAL_THETA
   targetTheta = INITIAL_THETA
+  velocityPhi = 0
+  velocityTheta = 0
 }
 
 function triggerStaticRedrawWindow(duration = 1500) {
@@ -505,24 +526,25 @@ function resolveGlobePalette(
   editorialAccent: EditorialAccent = 'terracotta',
 ) {
   if (uiStyle === 'editorial') {
-    const edAccent = hexToRgbTuple(EDITORIAL_ACCENT_COLORS[editorialAccent][mode].primary)
+    const edAccent = hexToRgbTuple((EDITORIAL_ACCENT_COLORS[editorialAccent]?.[mode] ?? EDITORIAL_ACCENT_COLORS.terracotta[mode]).primary)
+    const paperColor = hexToRgbTuple(EDITORIAL_THEME_COLORS[editorialAccent]?.[mode] ?? EDITORIAL_THEME_COLORS.terracotta[mode])
     if (mode === 'dark') {
       return {
         dark: 0.88,
         mapBrightness: 6.2,
         mapBaseBrightness: 0.085,
-        baseColor: mixRgb([0.52, 0.495, 0.45], edAccent, 0.12),
+        baseColor: mixRgb([0.5, 0.48, 0.45], edAccent, 0.26),
         markerColor: edAccent,
-        glowColor: mixRgb([0.25, 0.235, 0.21], edAccent, 0.16),
+        glowColor: mixRgb(paperColor, edAccent, 0.3),
       }
     }
     return {
       dark: 0,
       mapBrightness: 5.2,
       mapBaseBrightness: 0.04,
-      baseColor: [0.968, 0.96, 0.941] as RgbTuple,
+      baseColor: mixRgb(paperColor, edAccent, 0.08),
       markerColor: edAccent,
-      glowColor: [0.941, 0.933, 0.902] as RgbTuple,
+      glowColor: mixRgb(paperColor, edAccent, 0.22),
     }
   }
 
@@ -665,7 +687,7 @@ function updateGlobeSurfaceSize(width: number, height: number) {
     globe.update({ phi, theta, width: nextWidth, height: nextHeight })
   }
 
-  pendingGlobeDpr = nextDpr !== activeGlobeDpr ? nextDpr : null
+  pendingGlobeDpr = Math.abs(nextDpr - activeGlobeDpr) > 0.3 ? nextDpr : null
   if (pendingGlobeDpr === null)
     clearDprReconfigureTimer()
   else
@@ -692,6 +714,13 @@ function updateInteractionRotationScale(delta: number) {
     interactionRotationScale = targetInteractionRotationScale
 }
 
+function hasPendingOrientationMotion(): boolean {
+  return Math.abs(targetPhi - phi) > ORIENTATION_IDLE_EPSILON
+    || Math.abs(targetTheta - theta) > ORIENTATION_IDLE_EPSILON
+    || Math.abs(velocityPhi) > INERTIA_VELOCITY_EPSILON
+    || Math.abs(velocityTheta) > INERTIA_VELOCITY_EPSILON
+}
+
 const { pause: pauseRaf, resume: resumeRaf } = useRafFn(
   ({ delta }) => {
     try {
@@ -701,21 +730,45 @@ const { pause: pauseRaf, resume: resumeRaf } = useRafFn(
       }
       if (!globe)
         return
+      const dt = Math.min(delta, 34)
       const prevPhi = phi
       const prevTheta = theta
-      updateInteractionRotationScale(delta)
-      if (!isPointerDown && shouldAutoRotate.value) {
-        targetPhi += AUTO_ROTATION_RADIANS_PER_MS * Math.min(delta, 34) * interactionRotationScale
-        keepPhiPrecision()
+      updateInteractionRotationScale(dt)
+      if (!isPointerDown) {
+        if (!activeRegionCode.value && (Math.abs(velocityPhi) > INERTIA_VELOCITY_EPSILON || Math.abs(velocityTheta) > INERTIA_VELOCITY_EPSILON)) {
+          const decay = Math.exp(-dt / INERTIA_DECAY_TAU_MS)
+          targetPhi += velocityPhi * dt
+          targetTheta = clampTheta(targetTheta + velocityTheta * dt)
+          velocityPhi *= decay
+          velocityTheta *= decay
+          if (Math.abs(velocityPhi) <= INERTIA_VELOCITY_EPSILON)
+            velocityPhi = 0
+          if (Math.abs(velocityTheta) <= INERTIA_VELOCITY_EPSILON)
+            velocityTheta = 0
+          keepPhiPrecision()
+        }
+        if (shouldAutoRotate.value) {
+          targetPhi += AUTO_ROTATION_RADIANS_PER_MS * Math.min(delta, 34) * interactionRotationScale
+          keepPhiPrecision()
+        }
       }
-      phi += (targetPhi - phi) * 1
-      theta += (targetTheta - theta) * 1
+      const tau = activeRegionCode.value && !isPointerDown ? 20 : ORIENTATION_DAMPING_TAU_MS
+      const alpha = prefersReducedMotion.value ? 1 : 1 - Math.exp(-dt / tau)
+      phi += (targetPhi - phi) * alpha
+      theta += (targetTheta - theta) * alpha
+      if (Math.abs(targetPhi - phi) < ORIENTATION_IDLE_EPSILON)
+        phi = targetPhi
+      if (Math.abs(targetTheta - theta) < ORIENTATION_IDLE_EPSILON)
+        theta = targetTheta
+
       if (
         Math.abs(phi - prevPhi) < ORIENTATION_IDLE_EPSILON
         && Math.abs(theta - prevTheta) < ORIENTATION_IDLE_EPSILON
       ) {
         if (!shouldAutoRotate.value && shouldKeepStaticRedraw())
           updateGlobeFrame()
+        if (!isPointerDown && !shouldAutoRotate.value && !hasPendingOrientationMotion())
+          syncRafState()
         return
       }
       updateGlobeFrame()
@@ -735,7 +788,8 @@ function syncRafState() {
 
   const shouldAnimateRotation = shouldAutoRotate.value
     && (interactionRotationScale > INTERACTION_ROTATION_EPSILON || interactionRotationSettling())
-  if ((documentVisibility.value === 'visible' && isPointerDown) || (shouldRender.value && shouldAnimateRotation)) {
+  const shouldSettleMotion = shouldRender.value && hasPendingOrientationMotion()
+  if ((documentVisibility.value === 'visible' && isPointerDown) || (shouldRender.value && shouldAnimateRotation) || shouldSettleMotion) {
     rafAnimating.value = true
     resumeRaf()
     return
@@ -821,9 +875,75 @@ onBeforeUnmount(() => {
   window.visualViewport?.removeEventListener('resize', handleViewportResize)
   window.cancelAnimationFrame(overlayMeasureFrame)
   overlayMeasureFrame = 0
+  if (markerIntroSettleTimer !== null) {
+    window.clearTimeout(markerIntroSettleTimer)
+    markerIntroSettleTimer = null
+  }
   finishPointerInteraction()
   clearRegionTimers()
   stopGlobe()
+})
+
+function scheduleMarkerIntroSettle() {
+  if (markerIntroSettleTimer !== null) {
+    window.clearTimeout(markerIntroSettleTimer)
+    markerIntroSettleTimer = null
+  }
+  if (props.variant === 'intro' || props.suppressMarkerIntro) {
+    markerIntroSettled.value = false
+    return
+  }
+  if (prefersReducedMotion.value) {
+    markerIntroSettled.value = true
+    return
+  }
+  markerIntroSettleTimer = window.setTimeout(() => {
+    markerIntroSettleTimer = null
+    markerIntroSettled.value = true
+  }, 950)
+}
+
+watch(
+  [() => props.variant, () => props.suppressMarkerIntro, () => showMarkers.value],
+  scheduleMarkerIntroSettle,
+  { immediate: true },
+)
+
+function syncForShellSnapshot() {
+  if (!globe || !containerRef.value)
+    return
+  const rect = containerRef.value.getBoundingClientRect()
+  const width = Math.max(1, Math.round(rect.width || containerWidth.value || 320))
+  const height = Math.max(1, Math.round(rect.height || containerHeight.value || width))
+  appliedGlobeWidth = width
+  appliedGlobeHeight = height
+  const colors = themeColors.value
+  globe.update({
+    phi,
+    theta,
+    width,
+    height,
+    dark: colors.dark,
+    mapBrightness: colors.mapBrightness,
+    mapBaseBrightness: colors.mapBaseBrightness,
+    baseColor: colors.baseColor,
+    markerColor: colors.markerColor,
+    glowColor: colors.glowColor,
+    markers: markers.value,
+  })
+  overlayLayout = {
+    ...overlayLayout,
+    containerLeft: rect.left,
+    containerTop: rect.top,
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
+  }
+  syncClusterOverlayPositions()
+  updateGlobeFrame()
+}
+
+defineExpose({
+  syncForShellSnapshot,
 })
 
 function handleThemeTransitionStart() {
@@ -833,6 +953,9 @@ function handleThemeTransitionStart() {
 
 function handleThemeTransitionEnd() {
   themeTransitioning.value = false
+  const { width, height } = getRenderSize()
+  updateGlobeSurfaceSize(width, height)
+  scheduleOverlayLayoutMeasurement()
   triggerStaticRedrawWindow(900)
   updateGlobeFrame()
   syncRafState()
@@ -854,16 +977,22 @@ function updateGlobeAppearance() {
     glowColor: colors.glowColor,
   })
   triggerStaticRedrawWindow(900)
-  updateGlobeFrame()
-  syncRafState()
+  if (!themeTransitioning.value) {
+    updateGlobeFrame()
+    syncRafState()
+  }
 }
 
-watch([() => appStore.isDark, () => appStore.colorPalette], updateGlobeAppearance)
-watch([() => appStore.uiStyle, () => appStore.editorialAccent], updateGlobeAppearance)
+watch(
+  () => [appStore.isDark, appStore.colorPalette, appStore.uiStyle, appStore.editorialAccent] as const,
+  updateGlobeAppearance,
+)
 
 watch(
   [containerWidth, containerHeight, lowPowerProfile],
   ([width, height]) => {
+    if (themeTransitioning.value)
+      return
     updateGlobeSurfaceSize(width, height)
     scheduleOverlayLayoutMeasurement()
   },
@@ -911,7 +1040,13 @@ watch(
     if (!globe)
       return
     globe.update({ markers: markers.value })
+    if (showMarkers.value) {
+      const { width, height } = getRenderSize()
+      updateGlobeSurfaceSize(width, height)
+      syncClusterOverlayPositions()
+    }
     await nextTick()
+    syncClusterOverlayPositions()
     scheduleOverlayLayoutMeasurement()
     if (!shouldAutoRotate.value)
       triggerStaticRedrawWindow(600)
@@ -934,18 +1069,25 @@ function onPointerDown(e: PointerEvent) {
     return
 
   activePointerId = e.pointerId
+  activePointerType = e.pointerType || 'mouse'
   isPointerDown = true
   pointerDragged = false
+  velocityPhi = 0
+  velocityTheta = 0
+  lastPointerMoveAt = performance.now()
   pointerStartX = e.clientX
   pointerStartY = e.clientY
   lastPointerX = e.clientX
   lastPointerY = e.clientY
   const target = e.currentTarget as HTMLElement
-  try {
-    target.setPointerCapture(e.pointerId)
-  }
-  catch {
-    // Synthetic events and older WebViews may not expose an active pointer to capture.
+  // 触控端在确认横向拖动意图后再捕获指针，避免垂直页面滚动被地球锁死
+  if (activePointerType !== 'touch') {
+    try {
+      target.setPointerCapture(e.pointerId)
+    }
+    catch {
+      // Synthetic events and older WebViews may not expose an active pointer to capture.
+    }
   }
   syncRafState()
 }
@@ -960,9 +1102,23 @@ function onPointerMove(e: PointerEvent) {
 
   let startedDrag = false
   if (!pointerDragged) {
-    const distance = Math.hypot(e.clientX - pointerStartX, e.clientY - pointerStartY)
+    const totalDx = e.clientX - pointerStartX
+    const totalDy = e.clientY - pointerStartY
+    const distance = Math.hypot(totalDx, totalDy)
     if (distance < POINTER_DRAG_THRESHOLD)
       return
+    if (activePointerType === 'touch' && Math.abs(totalDy) > Math.abs(totalDx) * 1.15) {
+      finishPointerInteraction(e.pointerId, e.currentTarget as HTMLElement)
+      return
+    }
+    if (activePointerType === 'touch') {
+      try {
+        ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+      }
+      catch {
+        // Synthetic events and older WebViews may not expose an active pointer to capture.
+      }
+    }
     pointerDragged = true
     dragging.value = true
     startedDrag = true
@@ -970,8 +1126,17 @@ function onPointerMove(e: PointerEvent) {
   }
 
   e.preventDefault()
-  targetPhi += deltaX / 200
-  targetTheta = clampTheta(targetTheta + deltaY / 300)
+  const now = performance.now()
+  const dtMs = Math.max(8, Math.min(60, now - lastPointerMoveAt))
+  lastPointerMoveAt = now
+  const dPhi = deltaX / 200
+  const dTheta = deltaY / 300
+  targetPhi += dPhi
+  targetTheta = clampTheta(targetTheta + dTheta)
+  const instPhi = Math.max(-MAX_INERTIA_VELOCITY, Math.min(MAX_INERTIA_VELOCITY, dPhi / dtMs))
+  const instTheta = Math.max(-MAX_INERTIA_VELOCITY, Math.min(MAX_INERTIA_VELOCITY, dTheta / dtMs))
+  velocityPhi = velocityPhi * 0.45 + instPhi * 0.55
+  velocityTheta = velocityTheta * 0.45 + instTheta * 0.55
   if (startedDrag) {
     phi = targetPhi
     theta = targetTheta
@@ -1014,10 +1179,15 @@ function finishPointerInteraction(
       // Some embedded WebViews release capture before dispatching cancellation.
     }
   }
+  const wasDragged = pointerDragged
   activePointerId = null
   isPointerDown = false
   dragging.value = false
   pointerDragged = false
+  if (!wasDragged || prefersReducedMotion.value || performance.now() - lastPointerMoveAt > 90) {
+    velocityPhi = 0
+    velocityTheta = 0
+  }
   syncRafState()
   scheduleGlobeDprReconfigure()
 }
@@ -1065,6 +1235,12 @@ function clearRegionTimers() {
 }
 
 function syncRegionRotationState() {
+  if (activeRegionCode.value) {
+    velocityPhi = 0
+    velocityTheta = 0
+    targetPhi = phi
+    targetTheta = theta
+  }
   targetInteractionRotationScale = activeRegionCode.value ? 0 : 1
   syncRafState()
 }
@@ -1173,10 +1349,52 @@ function handleDocumentPointerDown(event: PointerEvent) {
 }
 
 function handleDocumentKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape' && activeRegionCode.value) {
+  if (
+    event.key === 'Escape'
+    && !event.defaultPrevented
+    && activeRegionCode.value
+    && !document.querySelector('[role="dialog"][data-state="open"]')
+    && !document.getElementById('lnl-appearance-panel')
+  ) {
     event.preventDefault()
+    event.stopImmediatePropagation()
     resetRegionInteraction()
   }
+}
+
+function handleGlobeKeydown(event: KeyboardEvent) {
+  if (!interactive.value || event.target !== containerRef.value)
+    return
+  const stepPhi = 0.22
+  const stepTheta = 0.14
+  if (event.key === 'ArrowLeft') {
+    targetPhi = normalizePhi(targetPhi - stepPhi)
+  }
+  else if (event.key === 'ArrowRight') {
+    targetPhi = normalizePhi(targetPhi + stepPhi)
+  }
+  else if (event.key === 'ArrowUp') {
+    targetTheta = clampTheta(targetTheta - stepTheta)
+  }
+  else if (event.key === 'ArrowDown') {
+    targetTheta = clampTheta(targetTheta + stepTheta)
+  }
+  else if (event.key === 'Home') {
+    resetStoppedView()
+  }
+  else {
+    return
+  }
+  event.preventDefault()
+  velocityPhi = 0
+  velocityTheta = 0
+  if (prefersReducedMotion.value || event.key === 'Home') {
+    phi = targetPhi
+    theta = targetTheta
+    updateGlobeFrame()
+  }
+  triggerStaticRedrawWindow(600)
+  syncRafState()
 }
 
 function formatThroughput(value: number): string {
@@ -1196,22 +1414,27 @@ const offlineServers = computed(() => totalServers.value - onlineServers.value)
         'is-dragging': dragging,
         'is-rendering': rafAnimating,
         'is-intro': variant === 'intro',
+        'is-motion-reduced': prefersReducedMotion,
+        'is-marker-intro-suppressed': props.suppressMarkerIntro,
+        'is-marker-intro-settled': markerIntroSettled,
         'has-region-readout': activeRegionCode !== null,
       },
       variant === 'intro' ? '' : '-translate-y-6 md:-translate-y-12',
-      interactive ? 'touch-none cursor-grab active:cursor-grabbing' : '',
+      interactive ? 'lnl-globe-interactive cursor-grab active:cursor-grabbing' : '',
     ]"
     :data-globe-palette="appStore.colorPalette"
     :data-globe-style="appStore.uiStyle"
     :data-globe-accent="appStore.editorialAccent"
     :data-globe-mode="appStore.isDark ? 'dark' : 'light'"
     :role="interactive ? 'region' : undefined"
-    :aria-label="interactive ? '可拖动旋转的全球节点地球' : undefined"
+    :tabindex="interactive ? 0 : undefined"
+    :aria-label="interactive ? '可拖动或使用方向键旋转的全球节点地球' : undefined"
     @pointerdown.capture="onPointerDown"
     @pointermove="onPointerMove"
     @pointerup="onPointerUp"
     @pointercancel="onPointerCancel"
     @lostpointercapture="onLostPointerCapture"
+    @keydown="handleGlobeKeydown"
     @dragstart.capture.prevent
   >
     <canvas
@@ -1250,7 +1473,7 @@ const offlineServers = computed(() => totalServers.value - onlineServers.value)
         class="lnl-earth-overlay absolute -top-3.5 left-0"
         :class="{ 'is-active': activeRegionCode === cluster.code }"
         :style="{ '--lnl-marker-index': clusterIndex }"
-        :aria-label="`${cluster.code}${cluster.onlineServers}${cluster.servers > cluster.onlineServers ? cluster.servers - cluster.onlineServers : ''}，${cluster.displayName}：${cluster.onlineServers}/${cluster.servers} 台在线，查看地区负载`"
+        :aria-label="`${cluster.displayName}（${cluster.code}）：${cluster.onlineServers}/${cluster.servers} 台在线，查看地区负载`"
         :aria-expanded="activeRegionCode === cluster.code"
         @pointerenter="handleRegionPointerEnter($event, cluster.code)"
         @pointerleave="handleRegionPointerLeave($event, cluster.code)"
@@ -1277,7 +1500,7 @@ const offlineServers = computed(() => totalServers.value - onlineServers.value)
             <span class="text-yellow-600">{{ cluster.servers - cluster.onlineServers }}</span>
           </div>
         </div>
-        <Transition name="region-readout">
+        <Transition name="region-readout" :css="!prefersReducedMotion">
           <div v-if="appStore.regionalTelemetryEnabled && activeRegionCode === cluster.code" class="lnl-earth-readout" role="status">
             <div class="lnl-earth-readout-head">
               <span>{{ cluster.code }} / REGION TELEMETRY</span>
@@ -1287,16 +1510,25 @@ const offlineServers = computed(() => totalServers.value - onlineServers.value)
             <dl>
               <div>
                 <dt><span>CPU 总体负载</span><b>{{ cluster.cpuAverage.toFixed(1) }}%</b></dt>
-                <dd><i :style="{ width: `${cluster.cpuAverage}%` }" /></dd>
+                <dd><i :style="{ transform: `scaleX(${Math.min(1, Math.max(0, cluster.cpuAverage / 100))})` }" /></dd>
               </div>
               <div>
                 <dt><span>内存占用</span><b>{{ cluster.memoryPercent.toFixed(1) }}%</b></dt>
-                <dd><i :style="{ width: `${cluster.memoryPercent}%` }" /></dd>
+                <dd><i :style="{ transform: `scaleX(${Math.min(1, Math.max(0, cluster.memoryPercent / 100))})` }" /></dd>
               </div>
             </dl>
             <div class="lnl-earth-readout-rate">
               <span>LIVE THROUGHPUT</span><b>{{ formatThroughput(cluster.throughput) }}</b>
             </div>
+            <button
+              type="button"
+              class="lnl-earth-readout-filter"
+              :class="{ 'is-active': appStore.nodeRegionFilter === cluster.code }"
+              @click.stop="toggleRegionFilter(cluster.code)"
+            >
+              <span>{{ appStore.nodeRegionFilter === cluster.code ? '清除该地区筛选' : '筛选该地区节点' }}</span>
+              <span aria-hidden="true">{{ appStore.nodeRegionFilter === cluster.code ? '×' : '→' }}</span>
+            </button>
           </div>
         </Transition>
       </button>
@@ -1304,14 +1536,14 @@ const offlineServers = computed(() => totalServers.value - onlineServers.value)
 
     <div
       v-if="showStatus && totalServers > 0"
-      class="absolute top-6 md:top-12 left-0 text-[10px] text-muted-foreground pointer-events-none flex gap-2 items-center backdrop-blur-lg bg-background/60 rounded px-2 py-0.5"
+      class="absolute top-6 md:top-12 left-0 z-[2] text-[10px] text-muted-foreground pointer-events-none flex gap-2 items-center backdrop-blur-lg bg-background/60 rounded px-2 py-0.5"
     >
       <div v-if="onlineServers > 0" class="flex items-center gap-1">
-        <span class="inline-block size-1.5 rounded-full bg-green-600 animate-pulse motion-reduce:animate-none" />
+        <span class="inline-block size-1.5 rounded-full bg-green-600 motion-reduce:animate-none" :class="!prefersReducedMotion && 'animate-pulse'" />
         <span class="text-green-600">{{ onlineServers }}</span>
       </div>
       <div v-if="offlineServers > 0" class="flex items-center gap-1">
-        <span class="inline-block size-1.5 rounded-full bg-yellow-600 animate-pulse motion-reduce:animate-none" />
+        <span class="inline-block size-1.5 rounded-full bg-yellow-600 motion-reduce:animate-none" :class="!prefersReducedMotion && 'animate-pulse'" />
         <span class="text-yellow-600">{{ offlineServers }}</span>
       </div>
       <!-- <div v-if="totalServers > 0" class="flex items-center gap-1">
@@ -1332,6 +1564,26 @@ const offlineServers = computed(() => totalServers.value - onlineServers.value)
   width: min(100%, clamp(360px, 32vw, 500px));
   max-width: 500px;
   isolation: isolate;
+}
+
+.node-earth-globe.has-region-readout {
+  z-index: 15;
+}
+
+.node-earth-globe.lnl-globe-interactive {
+  touch-action: pan-y;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .node-earth-globe.lnl-globe-interactive {
+    touch-action: none;
+  }
+}
+
+.node-earth-globe:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--lnl-green) 48%, transparent);
+  outline-offset: 4px;
+  border-radius: 50%;
 }
 
 .node-earth-globe.is-intro {
@@ -1399,7 +1651,7 @@ const offlineServers = computed(() => totalServers.value - onlineServers.value)
   z-index: 1;
   inset: 3%;
   border-radius: 50%;
-  contain: layout paint;
+  contain: layout style;
 }
 
 .lnl-intro-halo-ring,
@@ -1503,7 +1755,7 @@ const offlineServers = computed(() => totalServers.value - onlineServers.value)
     visibility 0s linear var(--lnl-motion-fast, 180ms);
 }
 
-.node-earth-globe.is-rendering .lnl-earth-overlay {
+.node-earth-globe.is-rendering .lnl-earth-overlay[data-front='true'] {
   will-change: transform, opacity;
 }
 
@@ -1570,23 +1822,31 @@ const offlineServers = computed(() => totalServers.value - onlineServers.value)
 }
 
 .lnl-earth-overlay.is-active > :is(.lnl-earth-flag, .lnl-earth-count) {
-  animation: none !important;
   opacity: 0;
   transform: translate3d(-5px, 3px, 0) scale(0.78);
 }
 
-.lnl-earth-overlay:hover .lnl-earth-count,
 .lnl-earth-overlay:focus-visible .lnl-earth-count {
   border-color: color-mix(in srgb, var(--lnl-green) 54%, var(--lnl-line));
   background: color-mix(in srgb, var(--background) 94%, transparent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lnl-earth-overlay:hover .lnl-earth-count {
+    border-color: color-mix(in srgb, var(--lnl-green) 54%, var(--lnl-line));
+    background: color-mix(in srgb, var(--background) 94%, transparent);
+  }
 }
 
 .node-earth-globe.is-dragging .lnl-earth-overlay {
   transition: none;
 }
 
-.node-earth-globe:not(.is-intro) .lnl-earth-overlay > :not(.lnl-earth-readout) {
-  animation: dashboard-marker-in 520ms calc(90ms + var(--lnl-marker-index, 0) * 45ms) cubic-bezier(0.16, 1, 0.3, 1) both;
+.node-earth-globe:not(.is-intro):not(.is-marker-intro-suppressed):not(.is-marker-intro-settled)
+  .lnl-earth-overlay
+  > :not(.lnl-earth-readout) {
+  animation: dashboard-marker-in 520ms calc(90ms + var(--lnl-marker-index, 0) * 45ms) cubic-bezier(0.16, 1, 0.3, 1)
+    backwards;
 }
 
 .lnl-earth-readout {
@@ -1654,7 +1914,9 @@ const offlineServers = computed(() => totalServers.value - onlineServers.value)
   justify-content: space-between;
   gap: 10px;
   color: var(--muted-foreground);
-  font: 11px/1.35 var(--font-mono);
+  font: 500 11px/1.35 var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
 }
 
 .lnl-earth-readout dt b {
@@ -1677,11 +1939,13 @@ const offlineServers = computed(() => totalServers.value - onlineServers.value)
 
 .lnl-earth-readout dd i {
   display: block;
+  width: 100%;
   height: 100%;
   background: linear-gradient(90deg, var(--lnl-green), var(--lnl-cyan));
   border-radius: inherit;
   box-shadow: 0 0 10px color-mix(in srgb, var(--lnl-green) 36%, transparent);
-  transition: width 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: left center;
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .lnl-earth-readout-rate {
@@ -1691,7 +1955,9 @@ const offlineServers = computed(() => totalServers.value - onlineServers.value)
   margin-top: 10px;
   padding-top: 8px;
   border-top: 1px solid var(--lnl-line);
-  font: 10px/1.25 var(--font-mono);
+  font: 500 10px/1.25 var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
 }
 
 .lnl-earth-readout-rate span {
@@ -1704,12 +1970,49 @@ const offlineServers = computed(() => totalServers.value - onlineServers.value)
   font-weight: 500;
 }
 
-.region-readout-enter-active,
+.lnl-earth-readout-filter {
+  pointer-events: auto;
+  display: flex;
+  width: 100%;
+  margin-top: 8px;
+  padding: 5px 8px;
+  align-items: center;
+  justify-content: space-between;
+  border: 1px solid color-mix(in srgb, var(--lnl-green) 32%, var(--lnl-line));
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--lnl-green) 9%, transparent);
+  color: var(--lnl-green);
+  font: 600 10px/1.2 var(--font-mono);
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition:
+    background-color 150ms var(--lnl-ease-out),
+    border-color 150ms var(--lnl-ease-out),
+    transform 120ms var(--lnl-ease-out);
+}
+
+.lnl-earth-readout-filter:hover,
+.lnl-earth-readout-filter.is-active {
+  background: color-mix(in srgb, var(--lnl-green) 16%, transparent);
+  border-color: var(--lnl-green);
+}
+
+.lnl-earth-readout-filter:active {
+  transform: scale(0.97);
+}
+
+.region-readout-enter-active {
+  transition:
+    opacity 220ms var(--lnl-ease-out),
+    clip-path 320ms var(--lnl-ease-emphasis),
+    transform 340ms var(--lnl-ease-emphasis);
+}
+
 .region-readout-leave-active {
   transition:
-    opacity 220ms ease,
-    clip-path 340ms cubic-bezier(0.16, 1, 0.3, 1),
-    transform 360ms cubic-bezier(0.16, 1, 0.3, 1);
+    opacity 160ms var(--lnl-ease-in),
+    clip-path 180ms var(--lnl-ease-in),
+    transform 180ms var(--lnl-ease-in);
 }
 
 .region-readout-enter-from,
@@ -1815,5 +2118,15 @@ const offlineServers = computed(() => totalServers.value - onlineServers.value)
     transition: none;
     animation: none;
   }
+}
+
+.node-earth-globe.is-motion-reduced .lnl-earth-overlay > :not(.lnl-earth-readout),
+.node-earth-globe.is-motion-reduced .lnl-earth-readout dd i,
+.node-earth-globe.is-motion-reduced .lnl-dashboard-halo-aura,
+.node-earth-globe.is-motion-reduced .lnl-dashboard-halo-ring,
+.node-earth-globe.is-motion-reduced .lnl-intro-halo-ring,
+.node-earth-globe.is-motion-reduced .lnl-intro-halo-wave {
+  transition: none;
+  animation: none;
 }
 </style>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
+import { useMotionPreference } from '@/composables/useMotionPreference'
 
 interface Props {
   visibilityHeight?: number
@@ -13,6 +14,7 @@ const emit = defineEmits<{
   scrolled: [boolean]
 }>()
 
+const { motionReduced } = useMotionPreference()
 const show = ref(false)
 let scrollFrame = 0
 
@@ -30,7 +32,7 @@ function handleScroll() {
 }
 
 function scrollToTop() {
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+  window.scrollTo({ top: 0, behavior: motionReduced.value ? 'auto' : 'smooth' })
 }
 
 onMounted(() => {
@@ -47,6 +49,7 @@ onUnmounted(() => {
 
 <template>
   <Transition
+    :css="!motionReduced"
     enter-active-class="transition-[opacity,transform] duration-200 motion-reduce:transition-none"
     enter-from-class="opacity-0 translate-y-2"
     enter-to-class="opacity-100 translate-y-0"
@@ -56,7 +59,7 @@ onUnmounted(() => {
   >
     <button
       v-show="show"
-      class="lnl-back-top fixed bottom-8 right-8 z-45 size-11 rounded-full bg-background border shadow-sm flex items-center justify-center text-foreground hover:bg-accent active:scale-95 transition-[colors,transform]"
+      class="lnl-back-top fixed bottom-8 right-8 z-[var(--lnl-z-floating)] size-11 rounded-full bg-background/90 backdrop-blur-md border shadow-[inset_0_1px_0_color-mix(in_srgb,white_12%,transparent),0_8px_24px_rgba(0,0,0,0.14)] flex items-center justify-center text-foreground active:scale-95 transition-[color,background-color,border-color,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       aria-label="返回顶部"
       @click="scrollToTop"
     >
@@ -76,3 +79,11 @@ onUnmounted(() => {
     </button>
   </Transition>
 </template>
+
+<style scoped>
+@media (hover: hover) and (pointer: fine) {
+  .lnl-back-top:hover {
+    background-color: var(--accent);
+  }
+}
+</style>

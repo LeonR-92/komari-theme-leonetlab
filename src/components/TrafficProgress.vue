@@ -54,7 +54,19 @@ const downloadPercentage = computed(() => {
   return Math.min((props.download / props.trafficLimit) * 100, 100)
 })
 
+const clampedDownloadPercentage = computed(() => Math.max(0, Math.min(downloadPercentage.value, 100 - uploadPercentage.value)))
+
 const isDualColorMode = computed(() => props.trafficLimitType === 'sum')
+
+const quotaColorClass = computed(() => {
+  if (props.trafficLimit <= 0)
+    return 'bg-green-600'
+  if (totalPercentage.value >= 95)
+    return 'bg-red-500'
+  if (totalPercentage.value >= 80)
+    return 'bg-amber-500'
+  return 'bg-green-600'
+})
 
 const progressHeight = computed(() => {
   if (props.height === undefined)
@@ -66,17 +78,23 @@ const progressHeight = computed(() => {
 <template>
   <div class="traffic-progress">
     <div v-if="isDualColorMode" class="traffic-progress__rail bg-muted" :style="{ height: progressHeight }">
-      <div class="traffic-progress__fill bg-green-600" :style="{ width: `${uploadPercentage}%` }" />
       <div
-        class="traffic-progress__fill traffic-progress__fill--last bg-blue-600"
-        :style="{ width: `${downloadPercentage}%` }"
+        class="traffic-progress__fill"
+        :class="totalPercentage >= 95 ? 'bg-red-500' : totalPercentage >= 80 ? 'bg-amber-500' : 'bg-green-600'"
+        :style="{ transform: `scaleX(${uploadPercentage / 100})` }"
+      />
+      <div
+        class="traffic-progress__fill traffic-progress__fill--last"
+        :class="totalPercentage >= 95 ? 'bg-rose-400' : totalPercentage >= 80 ? 'bg-orange-400' : 'bg-blue-600'"
+        :style="{ transform: `translate3d(${uploadPercentage}%, 0, 0) scaleX(${clampedDownloadPercentage / 100})` }"
       />
     </div>
 
     <div v-else class="traffic-progress__rail bg-muted" :style="{ height: progressHeight }">
       <div
-        class="traffic-progress__fill traffic-progress__fill--last bg-green-600"
-        :style="{ width: `${totalPercentage}%` }"
+        class="traffic-progress__fill traffic-progress__fill--last"
+        :class="quotaColorClass"
+        :style="{ transform: `scaleX(${totalPercentage / 100})` }"
       />
     </div>
 
@@ -99,25 +117,38 @@ const progressHeight = computed(() => {
 
 .traffic-progress__rail {
   position: relative;
-  display: flex;
   overflow: hidden;
   height: 8px;
   border-radius: 5px;
-  transition: background-color 0.3s;
+  transition: background-color 260ms var(--lnl-ease-out);
 }
 
 .traffic-progress__fill {
-  position: relative;
+  position: absolute;
+  inset: 0;
+  width: 100%;
   height: 100%;
+  transform-origin: left center;
   transition:
-    max-width 0.2s,
-    width 0.2s,
-    background-color 0.3s;
+    transform 320ms var(--lnl-ease-out),
+    background-color 260ms var(--lnl-ease-out);
 }
 
 .traffic-progress__fill--last {
   border-top-right-radius: 5px;
   border-bottom-right-radius: 5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .traffic-progress__rail,
+  .traffic-progress__fill {
+    transition: none;
+  }
+}
+
+:global(html.is-motion-reduced) .traffic-progress__rail,
+:global(html.is-motion-reduced) .traffic-progress__fill {
+  transition: none;
 }
 
 .traffic-progress__indicator {

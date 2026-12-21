@@ -37,7 +37,7 @@ function toSize(v: number | string) {
         )"
       >
         <span
-          class="inline-block animate-spin rounded-full border-solid"
+          :class="cn('inline-block rounded-full border-solid', !motionReduced && 'animate-spin motion-reduce:animate-none')"
           :style="{
             width: toSize(size),
             height: toSize(size),
@@ -57,9 +57,7 @@ function toSize(v: number | string) {
 <style scoped>
 .lnl-spinner-fade-enter-active,
 .lnl-spinner-fade-leave-active {
-  transition:
-    opacity 180ms ease,
-    backdrop-filter 180ms ease;
+  transition: opacity 180ms ease;
 }
 
 .lnl-spinner-fade-leave-active {
@@ -76,5 +74,10 @@ function toSize(v: number | string) {
   .lnl-spinner-fade-leave-active {
     transition: none;
   }
+}
+
+:global(html.is-motion-reduced) .lnl-spinner-fade-enter-active,
+:global(html.is-motion-reduced) .lnl-spinner-fade-leave-active {
+  transition: none;
 }
 </style>

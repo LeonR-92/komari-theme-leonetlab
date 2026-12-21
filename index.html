@@ -3,11 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" href="/favicon.ico" />
-    <link rel="apple-touch-icon" href="/favicon.ico" />
+    <link rel="apple-touch-icon" sizes="192x192" href="/icons/pwa-192.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>Komari Monitor</title>
     <meta name="description" content="A simple server monitor tool." />
-    <meta name="komari-theme-build" content="1.7.0" />
+    <meta name="komari-theme-build" content="1.7.1" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark light" />
     <meta name="theme-color" content="#04100d" />
@@ -33,8 +33,17 @@
           const uiStyleValue = readStored('komari-observatory:ui-style', 'observatory')
           const uiStyle = uiStyleValue === 'editorial' ? 'editorial' : 'observatory'
           const accentValue = readStored('komari-observatory:editorial-accent', 'terracotta')
-          const editorialAccent = ['terracotta', 'sage', 'slate'].includes(accentValue) ? accentValue : 'terracotta'
-          const editorialColors = { light: '#faf9f5', dark: '#141413' }
+          const editorialAccent = ['terracotta', 'sage', 'slate', 'amber', 'plum', 'crimson'].includes(accentValue)
+            ? accentValue
+            : 'terracotta'
+          const editorialColors = {
+            terracotta: { light: '#faf7f0', dark: '#161311' },
+            sage: { light: '#f2f7f3', dark: '#101613' },
+            slate: { light: '#f2f6fa', dark: '#10141a' },
+            amber: { light: '#fcf7eb', dark: '#17140e' },
+            plum: { light: '#faf3f7', dark: '#171116' },
+            crimson: { light: '#fbf3f2', dark: '#181111' },
+          }
           const colors = {
             emerald: { light: '#f4f8f5', dark: '#04100d' },
             aurora: { light: '#edf8f8', dark: '#061013' },
@@ -65,7 +74,7 @@
             ?.setAttribute(
               'content',
               uiStyle === 'editorial'
-                ? editorialColors[dark ? 'dark' : 'light']
+                ? editorialColors[editorialAccent][dark ? 'dark' : 'light']
                 : colors[palette][dark ? 'dark' : 'light'],
             )
         } catch {}
@@ -146,7 +155,7 @@
         }
       }
       html[data-ui-style='editorial'] #lnl-boot-fallback {
-        background: #faf9f5;
+        background: #faf7f0;
         color: #141413;
         font-family:
           'Google Sans Flex Variable', 'Google Sans Flex', 'PingFang SC', 'HarmonyOS Sans SC', 'Noto Sans SC',
@@ -154,27 +163,85 @@
       }
       html[data-ui-style='editorial'] #lnl-boot-fallback i {
         border-color: rgba(20, 20, 19, 0.14);
-        border-top-color: #d97757;
+        border-top-color: #d46b47;
+      }
+      html[data-ui-style='editorial'][data-editorial-accent='sage'] #lnl-boot-fallback {
+        background: #f2f7f3;
+        color: #111814;
       }
       html[data-ui-style='editorial'][data-editorial-accent='sage'] #lnl-boot-fallback i {
-        border-top-color: #6e8b6b;
+        border-top-color: #3d7c5f;
+      }
+      html[data-ui-style='editorial'][data-editorial-accent='slate'] #lnl-boot-fallback {
+        background: #f2f6fa;
+        color: #11161d;
       }
       html[data-ui-style='editorial'][data-editorial-accent='slate'] #lnl-boot-fallback i {
-        border-top-color: #5c86b4;
+        border-top-color: #3b6ea5;
+      }
+      html[data-ui-style='editorial'][data-editorial-accent='amber'] #lnl-boot-fallback {
+        background: #fcf7eb;
+        color: #1a160f;
+      }
+      html[data-ui-style='editorial'][data-editorial-accent='amber'] #lnl-boot-fallback i {
+        border-top-color: #b87314;
+      }
+      html[data-ui-style='editorial'][data-editorial-accent='plum'] #lnl-boot-fallback {
+        background: #faf3f7;
+        color: #1a1217;
+      }
+      html[data-ui-style='editorial'][data-editorial-accent='plum'] #lnl-boot-fallback i {
+        border-top-color: #944b79;
+      }
+      html[data-ui-style='editorial'][data-editorial-accent='crimson'] #lnl-boot-fallback {
+        background: #fbf3f2;
+        color: #1b1212;
+      }
+      html[data-ui-style='editorial'][data-editorial-accent='crimson'] #lnl-boot-fallback i {
+        border-top-color: #c4453c;
       }
       html.dark[data-ui-style='editorial'] #lnl-boot-fallback {
-        background: #141413;
-        color: #f4f2ec;
+        background: #161311;
+        color: #f5f1ea;
       }
       html.dark[data-ui-style='editorial'] #lnl-boot-fallback i {
-        border-color: rgba(244, 242, 236, 0.16);
-        border-top-color: #e38a6c;
+        border-color: rgba(245, 241, 234, 0.16);
+        border-top-color: #e88c6c;
+      }
+      html.dark[data-ui-style='editorial'][data-editorial-accent='sage'] #lnl-boot-fallback {
+        background: #101613;
+        color: #edf4ef;
       }
       html.dark[data-ui-style='editorial'][data-editorial-accent='sage'] #lnl-boot-fallback i {
-        border-top-color: #84a881;
+        border-top-color: #6cc297;
+      }
+      html.dark[data-ui-style='editorial'][data-editorial-accent='slate'] #lnl-boot-fallback {
+        background: #10141a;
+        color: #edf2f8;
       }
       html.dark[data-ui-style='editorial'][data-editorial-accent='slate'] #lnl-boot-fallback i {
-        border-top-color: #7aa5d4;
+        border-top-color: #74a9e3;
+      }
+      html.dark[data-ui-style='editorial'][data-editorial-accent='amber'] #lnl-boot-fallback {
+        background: #17140e;
+        color: #f7f2e6;
+      }
+      html.dark[data-ui-style='editorial'][data-editorial-accent='amber'] #lnl-boot-fallback i {
+        border-top-color: #e6ad49;
+      }
+      html.dark[data-ui-style='editorial'][data-editorial-accent='plum'] #lnl-boot-fallback {
+        background: #171116;
+        color: #f6eef3;
+      }
+      html.dark[data-ui-style='editorial'][data-editorial-accent='plum'] #lnl-boot-fallback i {
+        border-top-color: #d484b7;
+      }
+      html.dark[data-ui-style='editorial'][data-editorial-accent='crimson'] #lnl-boot-fallback {
+        background: #181111;
+        color: #f7eeed;
+      }
+      html.dark[data-ui-style='editorial'][data-editorial-accent='crimson'] #lnl-boot-fallback i {
+        border-top-color: #eb756b;
       }
     </style>
   </head>
@@ -187,32 +254,56 @@
     </div>
     <script>
       ;(() => {
-        const RECOVERY_KEY = 'komari-observatory:boot-recovery:1.7.0'
+        const RECOVERY_KEY = 'komari-observatory:boot-recovery:1.7.1-e'
+        const CHUNK_RECOVERY_KEY = 'komari-observatory:chunk-recovery:1.7.1-e'
         const RECOVERY_PARAM = '__komari_boot_recovery'
         let mounted = false
         let recovering = false
 
         const fallback = () => document.getElementById('lnl-boot-fallback')
-        const readAttempts = () => {
+        const readAttempts = (key = RECOVERY_KEY) => {
           try {
-            return Number(sessionStorage.getItem(RECOVERY_KEY) || 0)
+            return Number(sessionStorage.getItem(key) || 0)
           } catch {
             return 0
           }
         }
-        const writeAttempts = (value) => {
+        const writeAttempts = (value, key = RECOVERY_KEY) => {
           try {
-            sessionStorage.setItem(RECOVERY_KEY, String(value))
+            sessionStorage.setItem(key, String(value))
           } catch {
             // Storage can be disabled; the recovery query still prevents a silent hang.
           }
         }
-        const withTimeout = (promise, timeout) =>
-          Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error('Timed out')), timeout))])
+        const isSameOriginThemeAsset = (target) => {
+          const rawUrl =
+            target instanceof HTMLScriptElement
+              ? target.src
+              : target instanceof HTMLLinkElement && target.rel === 'stylesheet'
+                ? target.href
+                : ''
+          if (!rawUrl) return false
+          try {
+            const parsed = new URL(rawUrl, location.href)
+            return (
+              parsed.origin === location.origin &&
+              (parsed.pathname.startsWith('/assets/') || parsed.pathname.startsWith('/src/'))
+            )
+          } catch {
+            return false
+          }
+        }
 
         const showFailure = () => {
-          const root = fallback()
-          if (!root) return
+          let root = fallback()
+          if (!root) {
+            const mountHost = document.getElementById('app')
+            if (!mountHost) return
+            root = document.createElement('div')
+            root.id = 'lnl-boot-fallback'
+            root.className = 'lnl-boot-fallback'
+            mountHost.replaceChildren(root)
+          }
           root.setAttribute('role', 'alert')
           root.replaceChildren()
           const content = document.createElement('span')
@@ -229,8 +320,8 @@
         }
 
         const recover = async (automatic) => {
+          if (mounted || recovering) return
           const root = fallback()
-          if (mounted || recovering || !root) return
           const attempts = readAttempts()
           if (automatic && attempts >= 1) {
             showFailure()
@@ -238,7 +329,7 @@
           }
 
           recovering = true
-          const label = root.querySelector('b')
+          const label = root?.querySelector('b')
           if (label) label.textContent = automatic ? '正在重新连接主题' : '正在重新加载主题'
           writeAttempts(attempts + 1)
 
@@ -247,12 +338,54 @@
           location.replace(url)
         }
 
+        const recoverMountedChunkError = () => {
+          if (recovering || readAttempts(CHUNK_RECOVERY_KEY) >= 1) return
+          recovering = true
+          writeAttempts(1, CHUNK_RECOVERY_KEY)
+          const url = new URL(location.href)
+          url.searchParams.set(RECOVERY_PARAM, Date.now().toString(36))
+          location.replace(url)
+        }
+
+        const handleWindowError = (event) => {
+          if (mounted) return
+          if (event instanceof ErrorEvent) {
+            const filename = typeof event.filename === 'string' ? event.filename : ''
+            if (filename) {
+              try {
+                const parsed = new URL(filename, location.href)
+                if (parsed.origin !== location.origin) return
+              } catch {
+                return
+              }
+            }
+            setTimeout(() => recover(true), 0)
+            return
+          }
+          if (isSameOriginThemeAsset(event.target)) {
+            setTimeout(() => recover(true), 0)
+          }
+        }
+        const handleUnhandledRejection = () => {
+          if (!mounted) setTimeout(() => recover(true), 0)
+        }
+        const fallbackTimer = setTimeout(() => recover(true), 10000)
+
+        window.addEventListener('komari-observatory:boot-failed', () => {
+          if (!mounted) setTimeout(() => recover(true), 0)
+          else setTimeout(recoverMountedChunkError, 0)
+        })
+
         window.addEventListener(
           'komari-observatory:app-mounted',
           () => {
             mounted = true
+            clearTimeout(fallbackTimer)
+            window.removeEventListener('error', handleWindowError, true)
+            window.removeEventListener('unhandledrejection', handleUnhandledRejection)
             try {
               sessionStorage.removeItem(RECOVERY_KEY)
+              sessionStorage.removeItem(CHUNK_RECOVERY_KEY)
             } catch {
               // Ignore unavailable session storage.
             }
@@ -265,23 +398,8 @@
           { once: true },
         )
 
-        window.addEventListener(
-          'error',
-          (event) => {
-            if (
-              !mounted &&
-              (event.target instanceof HTMLScriptElement ||
-                event.target instanceof HTMLLinkElement ||
-                event instanceof ErrorEvent)
-            )
-              setTimeout(() => recover(true), 0)
-          },
-          true,
-        )
-        window.addEventListener('unhandledrejection', () => {
-          if (!mounted) setTimeout(() => recover(true), 0)
-        })
-        setTimeout(() => recover(true), 10000)
+        window.addEventListener('error', handleWindowError, true)
+        window.addEventListener('unhandledrejection', handleUnhandledRejection)
       })()
     </script>
     <script type="module" src="/src/main.ts"></script>

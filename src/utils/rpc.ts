@@ -139,9 +139,13 @@ export interface Client {
   hidden: boolean
   traffic_limit: number
   traffic_limit_type: string
-  /** Komari 1.6.2+ traffic ledger cycle fields (optional additive fields). */
+  /** Komari 1.6.2+ / 1.7.0+ traffic ledger cycle fields (optional additive fields). */
   traffic_cycle_mode?: string
+  traffic_mode?: string
   traffic_reset_day?: number
+  traffic_fixed_days?: number
+  traffic_cycle_anchor?: string | null
+  traffic_start?: string | null
   traffic_timezone?: string
   created_at: string
   updated_at: string
@@ -248,7 +252,10 @@ export interface NodeStatus {
   net_out: number
   net_total_up: number
   net_total_down: number
-  /** Komari 1.6.2+ runtime Traffic Ledger snapshot window (optional additive fields). */
+  /** Komari 1.6.2+ / 1.7.0+ runtime Traffic Ledger snapshot window (optional additive fields). */
+  traffic_cycle_mode?: string
+  traffic_mode?: string
+  traffic_fixed_days?: number
   traffic_cycle_start?: string | null
   traffic_cycle_end?: string | null
   traffic_calibrated?: boolean
@@ -283,7 +290,10 @@ export interface StatusRecord {
   net_out: number
   net_total_up: number
   net_total_down: number
-  /** Komari 1.6.2+ runtime Traffic Ledger snapshot window (optional additive fields). */
+  /** Komari 1.6.2+ / 1.7.0+ runtime Traffic Ledger snapshot window (optional additive fields). */
+  traffic_cycle_mode?: string
+  traffic_mode?: string
+  traffic_fixed_days?: number
   traffic_cycle_start?: string | null
   traffic_cycle_end?: string | null
   traffic_calibrated?: boolean
@@ -408,7 +418,8 @@ export class RpcClient {
   private requestId = 0
   /** WebSocket 连接 Promise（用于等待正在进行的连接） */
   private wsConnectPromise: Promise<void> | null = null
-  private manualCloseRequested = false
+  private abortPendingConnect: (() => void) | null = null
+  private manualClosedSockets = new WeakSet<WebSocket>()
   private wsCloseListeners: Set<(info: RpcWebSocketCloseInfo) => void> = new Set()
   private wsErrorListeners: Set<(info: RpcWebSocketErrorInfo) => void> = new Set()
 
@@ -454,6 +465,7 @@ export class RpcClient {
       const response = await fetch(this.baseUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify(request),
         signal: controller.signal,
       })
@@ -483,7 +495,7 @@ export class RpcClient {
    * 确保 WebSocket 连接已建立并就绪
    * 如果已有连接正在建立中，等待其完成
    */
-  private async ensureWebSocketReady(): Promise<void> {
+  private async ensureWebSocketReady(connectTimeoutMs = this.timeout): Promise<void> {
     // 已连接，直接返回
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       return
@@ -495,23 +507,28 @@ export class RpcClient {
     }
 
     // 创建新连接
-    this.wsConnectPromise = this.initWebSocket()
+    const connectPromise = this.initWebSocket(connectTimeoutMs)
+    this.wsConnectPromise = connectPromise
     try {
-      await this.wsConnectPromise
+      await connectPromise
     }
     finally {
-      this.wsConnectPromise = null
+      if (this.wsConnectPromise === connectPromise) {
+        this.wsConnectPromise = null
+      }
     }
   }
 
   /**
    * 初始化 WebSocket 连接
    */
-  private initWebSocket(): Promise<void> {
+  private initWebSocket(connectTimeoutMs = this.timeout): Promise<void> {
     return new Promise((resolve, reject) => {
       const wsUrl = buildWebSocketUrl(this.baseUrl)
       let isSettled = false
       let connectTimeoutId: ReturnType<typeof setTimeout> | null = null
+
+      let abortConnect: (() => void) | null = null
 
       const settle = (callback: () => void) => {
         if (isSettled) {
@@ -521,22 +538,34 @@ export class RpcClient {
         isSettled = true
         if (connectTimeoutId) {
           clearTimeout(connectTimeoutId)
+          connectTimeoutId = null
+        }
+        if (abortConnect && this.abortPendingConnect === abortConnect) {
+          this.abortPendingConnect = null
         }
         callback()
       }
 
-      // 关闭现有连接（如果有）
-      if (this.ws) {
-        this.ws.onopen = null
-        this.ws.onerror = null
-        this.ws.onmessage = null
-        this.ws.onclose = null
-        if (this.ws.readyState !== WebSocket.CLOSED) {
-          this.ws.close()
-        }
+      abortConnect = () => {
+        settle(() => {
+          reject(new RpcError(-32000, 'WebSocket closed by client'))
+        })
       }
 
-      this.manualCloseRequested = false
+      // 关闭现有连接（如果有），并拒绝其挂起请求
+      if (this.ws) {
+        const previousSocket = this.ws
+        this.ws = null
+        this.manualClosedSockets.add(previousSocket)
+        previousSocket.onopen = null
+        previousSocket.onerror = null
+        previousSocket.onmessage = null
+        previousSocket.onclose = null
+        this.rejectPendingRequests(new RpcError(-32000, 'WebSocket replaced'))
+        if (previousSocket.readyState !== WebSocket.CLOSED) {
+          previousSocket.close()
+        }
+      }
 
       let socket: WebSocket
 
@@ -549,21 +578,22 @@ export class RpcClient {
       }
 
       this.ws = socket
+      this.abortPendingConnect = abortConnect
 
       connectTimeoutId = setTimeout(() => {
         if (this.ws === socket && socket.readyState !== WebSocket.OPEN) {
-          this.manualCloseRequested = true
+          this.manualClosedSockets.add(socket)
           socket.close()
         }
 
         settle(() => {
-          reject(new RpcError(-32001, `WebSocket connection timeout after ${this.timeout}ms`))
+          reject(new RpcError(-32001, `WebSocket connection timeout after ${connectTimeoutMs}ms`))
         })
-      }, this.timeout)
+      }, connectTimeoutMs)
 
       socket.onopen = () => {
         if (this.ws !== socket) {
-          this.manualCloseRequested = true
+          this.manualClosedSockets.add(socket)
           socket.close()
           return
         }
@@ -582,7 +612,7 @@ export class RpcClient {
       socket.onmessage = (event) => {
         try {
           const data: JsonRpcResponse = JSON.parse(event.data)
-          if (data.id === null)
+          if (!data || typeof data !== 'object' || data.id === null)
             return
           const pending = this.pendingRequests.get(data.id)
           if (pending) {
@@ -606,25 +636,20 @@ export class RpcClient {
         const closeReason = event.reason || `WebSocket closed (code ${event.code})`
         const closeInfo: RpcWebSocketCloseInfo = {
           event,
-          manuallyClosed: this.manualCloseRequested,
+          manuallyClosed: this.manualClosedSockets.has(socket),
           url: wsUrl,
         }
 
         if (isCurrentSocket) {
           this.ws = null
+          this.rejectPendingRequests(new RpcError(-32000, closeReason))
+          this.notifyWebSocketClose(closeInfo)
         }
-
-        this.rejectPendingRequests(new RpcError(-32000, closeReason))
-        this.notifyWebSocketClose(closeInfo)
 
         if (!isSettled) {
           settle(() => {
             reject(new RpcError(-32000, closeReason))
           })
-        }
-
-        if (isCurrentSocket) {
-          this.manualCloseRequested = false
         }
       }
     })
@@ -634,7 +659,7 @@ export class RpcClient {
    * 调用 RPC 方法（WebSocket）
    */
   private async callWebSocket<T>(method: string, params?: Record<string, unknown> | unknown[], timeoutMs = this.timeout): Promise<T> {
-    await this.ensureWebSocketReady()
+    await this.ensureWebSocketReady(timeoutMs)
 
     return new Promise((resolve, reject) => {
       const id = ++this.requestId
@@ -644,10 +669,16 @@ export class RpcClient {
         params,
         id,
       }
+      const activeSocket = this.ws
 
       const timer = setTimeout(() => {
         this.pendingRequests.delete(id)
-        reject(new RpcError(-32001, 'Request timeout'))
+        reject(new RpcError(-32001, `Request timeout after ${timeoutMs}ms`))
+        // 半开/僵尸连接超时后主动断开非手动关闭，触发 onclose 自动重连或回落
+        if (activeSocket && this.ws === activeSocket && activeSocket.readyState === WebSocket.OPEN) {
+          this.manualClosedSockets.delete(activeSocket)
+          activeSocket.close()
+        }
       }, timeoutMs)
 
       this.pendingRequests.set(id, {
@@ -657,8 +688,15 @@ export class RpcClient {
       })
 
       // 此时 WebSocket 应该已经打开
-      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-        this.ws.send(JSON.stringify(request))
+      if (activeSocket && activeSocket.readyState === WebSocket.OPEN) {
+        try {
+          activeSocket.send(JSON.stringify(request))
+        }
+        catch (error) {
+          this.pendingRequests.delete(id)
+          clearTimeout(timer)
+          reject(new RpcError(-32000, `WebSocket send failed: ${error instanceof Error ? error.message : String(error)}`))
+        }
       }
       else {
         // 异常情况：连接断开了，拒绝请求
@@ -673,10 +711,13 @@ export class RpcClient {
    * 处理响应
    */
   private handleResponse<T>(response: JsonRpcResponse<T>): T {
-    if ('error' in response) {
+    if (!response || typeof response !== 'object') {
+      throw new RpcError(-32603, 'Invalid JSON-RPC response')
+    }
+    if ('error' in response && response.error) {
       throw new RpcError(response.error.code, response.error.message, response.error.data)
     }
-    return response.result
+    return (response as { result: T }).result
   }
 
   /**
@@ -695,9 +736,8 @@ export class RpcClient {
   setTransport(useWebSocket: boolean): void {
     if (this.useWebSocket !== useWebSocket) {
       this.useWebSocket = useWebSocket
-      if (!useWebSocket && this.ws) {
-        this.ws.close()
-        this.ws = null
+      if (!useWebSocket) {
+        this.close()
       }
     }
   }
@@ -705,27 +745,45 @@ export class RpcClient {
   /**
    * 确保 WebSocket 连接已建立
    */
-  async ensureWebSocketConnected(): Promise<void> {
-    await this.ensureWebSocketReady()
+  async ensureWebSocketConnected(timeoutMs = this.timeout): Promise<void> {
+    await this.ensureWebSocketReady(timeoutMs)
   }
 
   /**
    * 确保 WebSocket 连接已建立并通过 ping 验证
    */
   async ensureWebSocketConnectedWithPing(timeoutMs = 10000): Promise<void> {
-    await this.ensureWebSocketReady()
-    await this.callWebSocket<string>('rpc.ping', undefined, timeoutMs)
+    await this.ensureWebSocketReady(timeoutMs)
+    try {
+      await this.callWebSocket<string>('rpc.ping', undefined, timeoutMs)
+    }
+    catch (error) {
+      this.close()
+      throw error
+    }
   }
 
   /**
    * 关闭连接
    */
   close(): void {
+    const abortConnect = this.abortPendingConnect
+    this.abortPendingConnect = null
+    this.wsConnectPromise = null
     if (this.ws) {
-      this.manualCloseRequested = true
+      const socket = this.ws
+      this.ws = null
+      this.manualClosedSockets.add(socket)
+      socket.onopen = null
+      socket.onerror = null
+      socket.onmessage = null
+      socket.onclose = null
       this.rejectPendingRequests(new RpcError(-32000, 'WebSocket closed by client'))
-      this.ws.close()
+      if (socket.readyState !== WebSocket.CLOSED) {
+        socket.close()
+      }
     }
+    abortConnect?.()
   }
 
   /**
