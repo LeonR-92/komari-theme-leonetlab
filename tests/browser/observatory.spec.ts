@@ -1115,7 +1115,7 @@ test('keeps only the final request during rapid theme toggles', async ({ page },
     await new Promise(resolve => setTimeout(resolve, 40))
     ;(document.querySelector('[data-color-palette="aurora"]') as HTMLButtonElement).click()
     ;(document.querySelector('[data-color-palette="amber"]') as HTMLButtonElement).click()
-    await new Promise(resolve => setTimeout(resolve, 1800))
+    await new Promise(resolve => setTimeout(resolve, 2600))
     return {
       starts,
       ends,

@@ -125,6 +125,11 @@ html.lnl-shell-morphing [class*='backdrop-blur'] {
   backdrop-filter: none !important;
 }
 
+html.lnl-theme-transitioning .lnl-node-gauge-value,
+html.lnl-shell-morphing .lnl-node-gauge-value {
+  filter: none !important;
+}
+
 @keyframes lnl-theme-reveal {
   from {
     clip-path: circle(0 at var(--theme-x, 100%) var(--theme-y, 0%));

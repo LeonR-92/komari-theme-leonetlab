@@ -41,7 +41,7 @@ export interface ShellSwapHooks {
 export const THEME_REVEAL_DURATION_MS = 680
 export const FALLBACK_THEME_COMMIT_MS = 610
 export const SHELL_MORPH_DURATION_MS = 680
-export const THEME_TRANSITION_FALLBACK_MS = THEME_REVEAL_DURATION_MS + 220
+export const THEME_TRANSITION_FALLBACK_MS = THEME_REVEAL_DURATION_MS + 620
 export const SHELL_MORPH_FALLBACK_MS = SHELL_MORPH_DURATION_MS + 620
 const MAX_VT_NODE_SLOTS = 16
 
@@ -456,13 +456,24 @@ export function useAppearanceController() {
         })
         activeViewTransition = transition
         void transition.updateCallbackDone.catch(() => {})
-        void transition.ready.catch(() => {})
-        themeFallbackTimer = scheduleTransitionTask(() => {
-          if (run !== transitionRun)
+        function armFallbackTimer(delay: number) {
+          if (themeFallbackTimer !== null) {
+            window.clearTimeout(themeFallbackTimer)
+            transitionTimers.delete(themeFallbackTimer)
+          }
+          themeFallbackTimer = scheduleTransitionTask(() => {
+            if (run !== transitionRun)
+              return
+            themeFallbackTimer = null
+            void settleThemeTransitionImmediately(run)
+          }, delay)
+        }
+        armFallbackTimer(isShellMorph ? SHELL_MORPH_FALLBACK_MS : THEME_TRANSITION_FALLBACK_MS)
+        void transition.ready.then(() => {
+          if (run !== transitionRun || !themeTransitionActive.value)
             return
-          themeFallbackTimer = null
-          void settleThemeTransitionImmediately(run)
-        }, isShellMorph ? SHELL_MORPH_FALLBACK_MS : THEME_TRANSITION_FALLBACK_MS)
+          armFallbackTimer((isShellMorph ? SHELL_MORPH_DURATION_MS : THEME_REVEAL_DURATION_MS) + 520)
+        }, () => {})
         void transition.finished.then(
           () => finishThemeTransition(run),
           () => void settleThemeTransitionImmediately(run),
