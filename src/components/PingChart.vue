@@ -2156,41 +2156,6 @@ onUnmounted(() => {
   width: 100%;
   height: 100%;
 }
-:global(.dark) .lnl-ping-panel {
-  border-color: color-mix(in srgb, var(--lnl-line-strong) 78%, transparent);
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--lnl-green) 2%, transparent), transparent 44%),
-    var(--lnl-surface-base);
-  box-shadow: 0 20px 60px rgb(0 0 0 / 28%);
-}
-:global(.dark) .lnl-ping-toolbar,
-:global(.dark) .lnl-ping-probes,
-:global(.dark) .lnl-ping-probes-skeleton {
-  background: color-mix(in srgb, var(--lnl-surface-inner) 78%, transparent);
-}
-:global(.dark) .lnl-ping-probes-head {
-  border-color: color-mix(in srgb, var(--lnl-line-strong) 62%, transparent);
-  background: var(--lnl-surface-raised);
-  box-shadow: inset 0 1px rgb(255 255 255 / 2%);
-}
-:global(.dark) .lnl-ping-probe {
-  border-color: color-mix(in srgb, var(--lnl-green) 34%, var(--lnl-line-strong));
-  background: color-mix(in srgb, var(--lnl-green) 6%, var(--lnl-surface-raised));
-  box-shadow: inset 0 1px rgb(255 255 255 / 2%);
-}
-:global(.dark) .lnl-ping-probe-skeleton-card {
-  border-color: color-mix(in srgb, var(--lnl-line-strong) 56%, transparent);
-  background: color-mix(in srgb, var(--lnl-green) 4%, var(--lnl-surface-raised));
-}
-:global(.dark) .lnl-ping-probe.is-disabled {
-  border-color: color-mix(in srgb, var(--lnl-line-strong) 52%, transparent);
-  background: transparent;
-  box-shadow: none;
-}
-:global(.dark) .lnl-ping-plot {
-  border-color: color-mix(in srgb, var(--lnl-line-strong) 68%, transparent);
-  background: var(--lnl-surface-base);
-}
 @media (max-width: 820px) {
   .lnl-ping-toolbar {
     align-items: stretch;
@@ -2356,20 +2321,6 @@ onUnmounted(() => {
   :is(.lnl-ping-select-thumb, .lnl-mini-switch, .lnl-mini-switch::after, .lnl-ping-probe::before) {
   transition: none;
 }
-:global(html.is-motion-reduced)
-  .lnl-ping-panel.is-motion-enabled
-  :is(
-    .lnl-ping-toolbar,
-    .lnl-ping-probes-head,
-    .lnl-ping-probe,
-    .lnl-ping-probe-skeleton-card,
-    .lnl-ping-plot-head,
-    .lnl-ping-chart,
-    .lnl-ping-progress i,
-    .lnl-ping-live-state.is-refreshing i
-  ) {
-  animation: none;
-}
 @keyframes ping-skeleton-pulse {
   from {
     opacity: 0.56;
@@ -2391,5 +2342,57 @@ onUnmounted(() => {
   to {
     transform: translate3d(260%, 0, 0);
   }
+}
+</style>
+
+<style>
+html.dark:not([data-ui-style='editorial']) .lnl-ping-panel {
+  border-color: color-mix(in srgb, var(--lnl-line-strong) 78%, transparent);
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--lnl-green) 2%, transparent), transparent 44%),
+    var(--lnl-surface-base);
+  box-shadow: 0 20px 60px rgb(0 0 0 / 28%);
+}
+html.dark:not([data-ui-style='editorial']) .lnl-ping-toolbar,
+html.dark:not([data-ui-style='editorial']) .lnl-ping-probes,
+html.dark:not([data-ui-style='editorial']) .lnl-ping-probes-skeleton {
+  background: color-mix(in srgb, var(--lnl-surface-inner) 78%, transparent);
+}
+html.dark:not([data-ui-style='editorial']) .lnl-ping-probes-head {
+  border-color: color-mix(in srgb, var(--lnl-line-strong) 62%, transparent);
+  background: var(--lnl-surface-raised);
+  box-shadow: inset 0 1px rgb(255 255 255 / 2%);
+}
+html.dark:not([data-ui-style='editorial']) .lnl-ping-probe {
+  border-color: color-mix(in srgb, var(--lnl-green) 34%, var(--lnl-line-strong));
+  background: color-mix(in srgb, var(--lnl-green) 6%, var(--lnl-surface-raised));
+  box-shadow: inset 0 1px rgb(255 255 255 / 2%);
+}
+html.dark:not([data-ui-style='editorial']) .lnl-ping-probe-skeleton-card {
+  border-color: color-mix(in srgb, var(--lnl-line-strong) 56%, transparent);
+  background: color-mix(in srgb, var(--lnl-green) 4%, var(--lnl-surface-raised));
+}
+html.dark:not([data-ui-style='editorial']) .lnl-ping-probe.is-disabled {
+  border-color: color-mix(in srgb, var(--lnl-line-strong) 52%, transparent);
+  background: transparent;
+  box-shadow: none;
+}
+html.dark:not([data-ui-style='editorial']) .lnl-ping-plot {
+  border-color: color-mix(in srgb, var(--lnl-line-strong) 68%, transparent);
+  background: var(--lnl-surface-base);
+}
+html.is-motion-reduced
+  .lnl-ping-panel.is-motion-enabled
+  :is(
+    .lnl-ping-toolbar,
+    .lnl-ping-probes-head,
+    .lnl-ping-probe,
+    .lnl-ping-probe-skeleton-card,
+    .lnl-ping-plot-head,
+    .lnl-ping-chart,
+    .lnl-ping-progress i,
+    .lnl-ping-live-state.is-refreshing i
+  ) {
+  animation: none;
 }
 </style>

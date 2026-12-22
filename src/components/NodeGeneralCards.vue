@@ -857,9 +857,11 @@ onBeforeUnmount(() => {
     filter: none;
   }
 }
+</style>
 
-:global(html.is-motion-reduced) .metric-switch-enter-active,
-:global(html.is-motion-reduced) .metric-switch-leave-active {
+<style>
+html.is-motion-reduced .metric-switch-enter-active,
+html.is-motion-reduced .metric-switch-leave-active {
   transition: none;
   transition-delay: 0ms;
 }

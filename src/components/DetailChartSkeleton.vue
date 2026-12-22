@@ -109,9 +109,11 @@
     animation: none;
   }
 }
+</style>
 
-:global(html.is-motion-reduced) .lnl-detail-chart-skeleton-grid span::after,
-:global(.is-motion-reduced) .lnl-detail-chart-skeleton-grid span::after {
+<style>
+html.is-motion-reduced .lnl-detail-chart-skeleton-grid span::after,
+.is-motion-reduced .lnl-detail-chart-skeleton-grid span::after {
   display: none;
   animation: none;
 }

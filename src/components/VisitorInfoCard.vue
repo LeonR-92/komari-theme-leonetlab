@@ -789,14 +789,6 @@ onUnmounted(() => {
     padding 360ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-:global(.dark) .lnl-visitor-trigger {
-  border-color: var(--lnl-line-strong);
-  background: var(--lnl-surface-raised);
-  box-shadow:
-    0 16px 44px rgb(0 0 0 / 36%),
-    0 0 24px color-mix(in srgb, var(--lnl-green) 5%, transparent);
-}
-
 .lnl-visitor.is-presenting .lnl-visitor-trigger,
 .lnl-visitor.is-expanded .lnl-visitor-trigger {
   width: min(580px, calc(100vw - 28px));
@@ -825,11 +817,6 @@ onUnmounted(() => {
 .lnl-visitor.is-morphing .lnl-visitor-compact-layer {
   right: 52px;
   left: 13px;
-}
-
-:global(.dark) .lnl-visitor.is-morphing .lnl-visitor-trigger {
-  background: var(--lnl-surface-raised);
-  box-shadow: 0 16px 44px rgb(0 0 0 / 34%);
 }
 
 .lnl-visitor.is-presenting .lnl-visitor-rows,
@@ -1029,19 +1016,10 @@ onUnmounted(() => {
   background: var(--background);
 }
 
-:global(.dark) .lnl-visitor-trigger:focus-visible,
-:global(.dark) .lnl-visitor-trigger.is-expanded {
-  background: var(--lnl-surface-raised);
-}
-
 @media (hover: hover) and (pointer: fine) {
   .lnl-visitor-trigger:hover {
     border-color: color-mix(in srgb, var(--lnl-green) 48%, var(--lnl-line));
     background: var(--background);
-  }
-
-  :global(.dark) .lnl-visitor-trigger:hover {
-    background: var(--lnl-surface-raised);
   }
 }
 
@@ -1271,6 +1249,32 @@ onUnmounted(() => {
 @media (min-width: 1800px) {
   .lnl-visitor {
     left: max(20px, calc((100vw - 1680px) / 2 + 20px));
+  }
+}
+</style>
+
+<style>
+html.dark:not([data-ui-style='editorial']) .lnl-visitor-trigger {
+  border-color: var(--lnl-line-strong);
+  background: var(--lnl-surface-raised);
+  box-shadow:
+    0 16px 44px rgb(0 0 0 / 36%),
+    0 0 24px color-mix(in srgb, var(--lnl-green) 5%, transparent);
+}
+
+html.dark:not([data-ui-style='editorial']) .lnl-visitor.is-morphing .lnl-visitor-trigger {
+  background: var(--lnl-surface-raised);
+  box-shadow: 0 16px 44px rgb(0 0 0 / 34%);
+}
+
+html.dark:not([data-ui-style='editorial']) .lnl-visitor-trigger:focus-visible,
+html.dark:not([data-ui-style='editorial']) .lnl-visitor-trigger.is-expanded {
+  background: var(--lnl-surface-raised);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  html.dark:not([data-ui-style='editorial']) .lnl-visitor-trigger:hover {
+    background: var(--lnl-surface-raised);
   }
 }
 </style>

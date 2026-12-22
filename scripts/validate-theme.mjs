@@ -564,7 +564,7 @@ assert.match(appearanceRuntime, /isEventWithinElement/)
 assert.match(appearanceRuntime, /--segment-index/)
 assert.match(appearanceRuntime, /lnl-palette-check/)
 assert.match(pingChartSource, /\.lnl-ping-probe\.is-disabled\s+\.lnl-ping-probe-check/)
-assert.match(pingChartSource, /:global\(\.dark\)\s+\.lnl-ping-probe\.is-disabled/)
+assert.match(pingChartSource, /html\.dark:not\(\[data-ui-style='editorial'\]\)\s+\.lnl-ping-probe\.is-disabled/)
 assert.match(read('src/components/ui/tabs/TabsList.vue'), /TabsIndicator/)
 assert.match(read('src/components/ui/tabs/TabsList.vue'), /--reka-tabs-indicator-position/)
 assert.match(read('src/components/ui/tabs/TabsTrigger.vue'), /data-active:bg-transparent/)
@@ -612,4 +612,26 @@ assert.match(read('src/components/ui/tabs/TabsList.vue'), /transform:\s*translat
 const globeVtZ = Number(mainStyles.match(/::view-transition-group\(lnl-globe-stage\)\s*\{[^}]*z-index:\s*(\d+)/)?.[1] ?? 999)
 const cardVtZ = Number(mainStyles.match(/::view-transition-group\(lnl-node-row-15\)\s*\{[^}]*z-index:\s*(\d+)/)?.[1] ?? 0)
 assert.ok(globeVtZ < cardVtZ, `Expected lnl-globe-stage VT z-index (${globeVtZ}) < node cards/rows VT z-index (${cardVtZ})`)
+// Guard against Vue <style scoped> truncating `:global(X) Y` into bare `X`.
+const brokenGlobalRe = /:global\([^)]+\)\s+[^\s,{)]/
+const vueFiles = []
+function walkVue(dir) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = resolve(dir, entry.name)
+    if (entry.isDirectory())
+      walkVue(full)
+    else if (entry.name.endsWith('.vue'))
+      vueFiles.push(full)
+  }
+}
+walkVue(resolve(root, 'src'))
+const brokenGlobalHits = []
+for (const file of vueFiles) {
+  const lines = readFileSync(file, 'utf8').split(/\r?\n/)
+  lines.forEach((line, idx) => {
+    if (brokenGlobalRe.test(line))
+      brokenGlobalHits.push(`${file.replace(root, '')}:${idx + 1}: ${line.trim()}`)
+  })
+}
+assert.deepEqual(brokenGlobalHits, [], `Found truncated :global(X) Y selectors:\n${brokenGlobalHits.join('\n')}`)
 console.log('Komari Observatory theme validation passed.')

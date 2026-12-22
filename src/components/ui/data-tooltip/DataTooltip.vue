@@ -249,6 +249,11 @@ function handleAfterLeave() {
   portalReady.value = false
 }
 
+watch(hasTooltip, (enabled) => {
+  if (!enabled)
+    closeTooltip()
+})
+
 watch(tooltipVisible, async (visible) => {
   removeDocumentListeners()
   removePositionListeners()

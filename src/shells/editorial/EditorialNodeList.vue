@@ -611,10 +611,6 @@ watch(
   font: 500 9.5px/1.3 var(--font-sans);
 }
 
-:global(.dark) .ed-row-hidden {
-  color: #fbbf24;
-}
-
 .ed-list-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1003,5 +999,11 @@ watch(
     transition: none;
     transform: none;
   }
+}
+</style>
+
+<style>
+html.dark .ed-row-hidden {
+  color: #fbbf24;
 }
 </style>

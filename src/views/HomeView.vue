@@ -1421,11 +1421,11 @@ function clearLeavingNodeRect(element: Element) {
 @keyframes lnl-node-rise-up {
   from {
     opacity: 0;
-    transform: translate3d(0, 22px, 0) scale(0.986);
+    transform: translate3d(0, 20px, 0);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 

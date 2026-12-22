@@ -57,8 +57,10 @@ const { motionReduced } = useMotionPreference()
     transition: none;
   }
 }
+</style>
 
-:global(html.is-motion-reduced) .lnl-tabs-indicator {
+<style>
+html.is-motion-reduced .lnl-tabs-indicator {
   transition: none;
 }
 </style>

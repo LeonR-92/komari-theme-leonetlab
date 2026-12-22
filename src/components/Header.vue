@@ -189,7 +189,7 @@ onUnmounted(() => {
         </button>
       </DataTooltip>
       <nav class="lnl-header-actions" aria-label="页面操作">
-        <DataTooltip v-for="button in actionButtons" :key="button.action" portal :content="button.title" placement="bottom" touch-mode="ignore" content-class="whitespace-nowrap text-[11px] px-2">
+        <DataTooltip v-for="button in actionButtons" :key="button.action" portal :disabled="button.action === 'toggleAppearance' && appearancePanelOpen" :content="button.title" placement="bottom" touch-mode="ignore" content-class="whitespace-nowrap text-[11px] px-2">
           <Button
             variant="ghost"
             size="icon-sm"
@@ -570,19 +570,21 @@ onUnmounted(() => {
     animation: none;
   }
 }
+</style>
 
-:global(html.is-motion-reduced) .lnl-identity,
-:global(html.is-motion-reduced) .lnl-header-action,
-:global(html.is-motion-reduced) .lnl-header-action > :deep(svg),
-:global(html.is-motion-reduced) .lnl-action-icon-enter-active,
-:global(html.is-motion-reduced) .lnl-action-icon-leave-active {
+<style>
+html.is-motion-reduced .lnl-identity,
+html.is-motion-reduced .lnl-header-action,
+html.is-motion-reduced .lnl-header-action > svg,
+html.is-motion-reduced .lnl-action-icon-enter-active,
+html.is-motion-reduced .lnl-action-icon-leave-active {
   transition: none;
 }
 
-:global(html.is-motion-reduced) .lnl-identity:active,
-:global(html.is-motion-reduced) .lnl-header-action:hover,
-:global(html.is-motion-reduced) .lnl-header-action:active,
-:global(html.is-motion-reduced) .lnl-header-action.is-leaving > :deep(svg) {
+html.is-motion-reduced .lnl-identity:active,
+html.is-motion-reduced .lnl-header-action:hover,
+html.is-motion-reduced .lnl-header-action:active,
+html.is-motion-reduced .lnl-header-action.is-leaving > svg {
   transform: none;
 }
 </style>

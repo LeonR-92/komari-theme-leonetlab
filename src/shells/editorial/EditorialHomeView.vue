@@ -1500,10 +1500,6 @@ onBeforeUnmount(() => {
   letter-spacing: 0.08em;
 }
 
-:global(.dark) .ed-ink-badge {
-  color: var(--ed-accent);
-}
-
 .ed-ink-badge.is-error {
   border-color: color-mix(in srgb, var(--ed-crimson) 32%, transparent);
   background: color-mix(in srgb, var(--ed-crimson) 13%, var(--ed-surface-raised));
@@ -1956,12 +1952,6 @@ onBeforeUnmount(() => {
   }
 }
 
-:global(.dark) .ed-search-bar {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.04),
-    0 8px 24px rgba(0, 0, 0, 0.24);
-}
-
 .ed-search-bar:focus-within {
   border-color: color-mix(in srgb, var(--ed-accent) 68%, var(--ed-line-strong));
   box-shadow:
@@ -2140,10 +2130,6 @@ onBeforeUnmount(() => {
   color: var(--ed-accent-deep);
 }
 
-:global(.dark) .ed-search-count.is-filtered {
-  color: var(--ed-accent);
-}
-
 .ed-search-kbd {
   align-items: center;
   justify-content: center;
@@ -2186,11 +2172,11 @@ onBeforeUnmount(() => {
 @keyframes ed-card-rise-up {
   from {
     opacity: 0;
-    transform: translate3d(0, 22px, 0) scale(0.986);
+    transform: translate3d(0, 20px, 0);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -2288,5 +2274,21 @@ onBeforeUnmount(() => {
     transition: none;
     transition-delay: 0ms;
   }
+}
+</style>
+
+<style>
+html.dark .ed-ink-badge {
+  color: var(--ed-accent);
+}
+
+html.dark .ed-search-bar:not(:focus-within) {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    0 8px 24px rgba(0, 0, 0, 0.24);
+}
+
+html.dark .ed-search-count.is-filtered {
+  color: var(--ed-accent);
 }
 </style>

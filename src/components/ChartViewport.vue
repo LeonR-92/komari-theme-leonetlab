@@ -77,8 +77,10 @@ onBeforeUnmount(() => {
     animation: none;
   }
 }
+</style>
 
-:global(html.is-motion-reduced) .lnl-chart-viewport-inner {
+<style>
+html.is-motion-reduced .lnl-chart-viewport-inner {
   animation: none;
 }
 </style>

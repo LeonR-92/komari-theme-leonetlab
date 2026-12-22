@@ -1129,21 +1129,6 @@ function openPingDialog() {
   white-space: nowrap;
 }
 
-:global(.dark) .node-card {
-  border-color: var(--lnl-line-strong);
-  background: linear-gradient(145deg, color-mix(in srgb, var(--card) 94%, var(--lnl-green) 6%), var(--card));
-}
-
-:global(.dark) .lnl-node-resource-frame,
-:global(.dark) .lnl-node-network-frame {
-  border-color: color-mix(in srgb, var(--lnl-line-strong) 78%, transparent);
-  box-shadow: inset 0 1px color-mix(in srgb, white 2.5%, transparent);
-}
-
-:global(.dark) .lnl-node-gauge-value {
-  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--lnl-gauge-color) 30%, transparent));
-}
-
 .lnl-node-finance-value span,
 .lnl-node-finance-value i,
 .lnl-node-finance-value em {
@@ -1350,5 +1335,22 @@ function openPingDialog() {
   .node-card:active {
     transform: none;
   }
+}
+</style>
+
+<style>
+html.dark .node-card {
+  border-color: var(--lnl-line-strong);
+  background: linear-gradient(145deg, color-mix(in srgb, var(--card) 94%, var(--lnl-green) 6%), var(--card));
+}
+
+html.dark .lnl-node-resource-frame,
+html.dark .lnl-node-network-frame {
+  border-color: color-mix(in srgb, var(--lnl-line-strong) 78%, transparent);
+  box-shadow: inset 0 1px color-mix(in srgb, white 2.5%, transparent);
+}
+
+html.dark .lnl-node-gauge-value {
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--lnl-gauge-color) 30%, transparent));
 }
 </style>

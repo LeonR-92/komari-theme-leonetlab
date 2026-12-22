@@ -146,11 +146,6 @@ const progressHeight = computed(() => {
   }
 }
 
-:global(html.is-motion-reduced) .traffic-progress__rail,
-:global(html.is-motion-reduced) .traffic-progress__fill {
-  transition: none;
-}
-
 .traffic-progress__indicator {
   display: flex;
   justify-content: space-between;
@@ -161,5 +156,12 @@ const progressHeight = computed(() => {
 
 .traffic-progress__indicator-detail {
   color: hsl(var(--muted-foreground));
+}
+</style>
+
+<style>
+html.is-motion-reduced .traffic-progress__rail,
+html.is-motion-reduced .traffic-progress__fill {
+  transition: none;
 }
 </style>

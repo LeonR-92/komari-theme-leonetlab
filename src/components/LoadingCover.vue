@@ -720,19 +720,21 @@ onUnmounted(() => {
     transition: none;
   }
 }
+</style>
 
-:global(html.is-motion-reduced) .lnl-intro-grid,
-:global(html.is-motion-reduced) .lnl-intro-ocean,
-:global(html.is-motion-reduced) .lnl-intro-globe,
-:global(html.is-motion-reduced) .lnl-intro-copy > *,
-:global(html.is-motion-reduced) .lnl-intro-telemetry,
-:global(html.is-motion-reduced) .lnl-intro-progress i {
+<style>
+html.is-motion-reduced .lnl-intro-grid,
+html.is-motion-reduced .lnl-intro-ocean,
+html.is-motion-reduced .lnl-intro-globe,
+html.is-motion-reduced .lnl-intro-copy > *,
+html.is-motion-reduced .lnl-intro-telemetry,
+html.is-motion-reduced .lnl-intro-progress i {
   animation: none !important;
   opacity: 1;
   transform: none;
 }
 
-:global(html.is-motion-reduced) .lnl-intro-skip {
+html.is-motion-reduced .lnl-intro-skip {
   transition: none;
 }
 </style>

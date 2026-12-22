@@ -75,9 +75,11 @@ function toSize(v: number | string) {
     transition: none;
   }
 }
+</style>
 
-:global(html.is-motion-reduced) .lnl-spinner-fade-enter-active,
-:global(html.is-motion-reduced) .lnl-spinner-fade-leave-active {
+<style>
+html.is-motion-reduced .lnl-spinner-fade-enter-active,
+html.is-motion-reduced .lnl-spinner-fade-leave-active {
   transition: none;
 }
 </style>

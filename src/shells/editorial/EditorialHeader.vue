@@ -179,7 +179,7 @@ onUnmounted(() => {
         </DataTooltip>
 
         <nav class="ed-header-nav" aria-label="界面与管理">
-          <DataTooltip portal content="外观与界面风格" placement="bottom" touch-mode="ignore" content-class="whitespace-nowrap px-2 py-1 text-[11px]">
+          <DataTooltip portal :disabled="appearancePanelOpen" content="外观与界面风格" placement="bottom" touch-mode="ignore" content-class="whitespace-nowrap px-2 py-1 text-[11px]">
             <button
               type="button"
               class="ed-icon-btn"
@@ -270,10 +270,6 @@ onUnmounted(() => {
 .ed-header.is-scrolled {
   border-bottom-color: var(--ed-line);
   box-shadow: 0 6px 20px rgba(20, 20, 19, 0.04);
-}
-
-:global(.dark) .ed-header.is-scrolled {
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
 }
 
 .ed-header-inner {
@@ -514,10 +510,6 @@ onUnmounted(() => {
     border-color: color-mix(in srgb, var(--ed-accent) 48%, var(--ed-line-strong));
     background: color-mix(in srgb, var(--ed-accent-tint) 65%, var(--ed-surface-raised));
     color: var(--ed-accent-deep);
-  }
-
-  :global(.dark) .ed-icon-btn:hover {
-    color: var(--ed-accent);
   }
 
   .ed-icon-btn[data-action='toggleAppearance']:hover :deep(svg) {
@@ -782,24 +774,36 @@ onUnmounted(() => {
     animation: none;
   }
 }
+</style>
 
-:global(html.is-motion-reduced) .ed-header,
-:global(html.is-motion-reduced) .ed-brand,
-:global(html.is-motion-reduced) .ed-icon-btn,
-:global(html.is-motion-reduced) .ed-icon-btn :deep(svg),
-:global(html.is-motion-reduced) .ed-action-icon-enter-active,
-:global(html.is-motion-reduced) .ed-action-icon-leave-active {
+<style>
+html.dark .ed-header.is-scrolled {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  html.dark .ed-icon-btn:hover {
+    color: var(--ed-accent);
+  }
+}
+
+html.is-motion-reduced .ed-header,
+html.is-motion-reduced .ed-brand,
+html.is-motion-reduced .ed-icon-btn,
+html.is-motion-reduced .ed-icon-btn svg,
+html.is-motion-reduced .ed-action-icon-enter-active,
+html.is-motion-reduced .ed-action-icon-leave-active {
   transition: none;
 }
 
-:global(html.is-motion-reduced) .ed-brand:active,
-:global(html.is-motion-reduced) .ed-icon-btn:active,
-:global(html.is-motion-reduced) .ed-icon-btn:hover :deep(svg),
-:global(html.is-motion-reduced) .ed-icon-btn[data-action='jumpToSetting'].is-leaving :deep(svg) {
+html.is-motion-reduced .ed-brand:active,
+html.is-motion-reduced .ed-icon-btn:active,
+html.is-motion-reduced .ed-icon-btn:hover svg,
+html.is-motion-reduced .ed-icon-btn[data-action='jumpToSetting'].is-leaving svg {
   transform: none;
 }
 
-:global(html.is-motion-reduced) .ed-status-dot {
+html.is-motion-reduced .ed-status-dot {
   animation: none;
 }
 </style>

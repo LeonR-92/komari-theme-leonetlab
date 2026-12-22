@@ -776,11 +776,6 @@ function getCustomTags(node: NodeData): Array<string> {
   white-space: nowrap;
 }
 
-:global(.dark) .lnl-node-row {
-  border-color: var(--lnl-line-strong);
-  box-shadow: var(--lnl-shadow-card);
-}
-
 .lnl-node-row.is-motion-reduced {
   transition: none;
 }
@@ -850,5 +845,12 @@ function getCustomTags(node: NodeData): Array<string> {
 
 .lnl-node-row.is-motion-reduced.is-initial-rise {
   animation: none;
+}
+</style>
+
+<style>
+html.dark .lnl-node-row {
+  border-color: var(--lnl-line-strong);
+  box-shadow: var(--lnl-shadow-card);
 }
 </style>
