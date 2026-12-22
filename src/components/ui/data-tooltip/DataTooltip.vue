@@ -76,11 +76,13 @@ const tooltipStyle = computed(() => ({
 }))
 
 function isTouchLikePointer(event: PointerEvent) {
-  const hasCoarsePointer = typeof window !== 'undefined'
+  if (event.pointerType === 'touch')
+    return true
+  if (event.pointerType === 'mouse')
+    return false
+  return typeof window !== 'undefined'
     && typeof window.matchMedia === 'function'
     && window.matchMedia('(hover: none), (pointer: coarse)').matches
-
-  return event.pointerType !== 'mouse' || hasCoarsePointer
 }
 
 function closeTooltip() {
@@ -248,11 +250,6 @@ function closeFocusTooltip(event: FocusEvent) {
 function handleAfterLeave() {
   portalReady.value = false
 }
-
-watch(hasTooltip, (enabled) => {
-  if (!enabled)
-    closeTooltip()
-})
 
 watch(tooltipVisible, async (visible) => {
   removeDocumentListeners()
