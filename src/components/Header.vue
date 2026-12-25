@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { Icon } from '@iconify/vue'
 import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { RouterLink } from 'vue-router'
 import BrandMark from '@/components/BrandMark.vue'
 import { Button } from '@/components/ui/button'
 import { DataTooltip } from '@/components/ui/data-tooltip'
+import { useAnnouncer } from '@/composables/useAnnouncer'
 import { useAppearanceController } from '@/composables/useAppearanceController'
 import { useMotionPreference } from '@/composables/useMotionPreference'
 import { useAppStore } from '@/stores/app'
@@ -19,10 +20,10 @@ interface HeaderAction {
   action: string
 }
 
-const router = useRouter()
 const appStore = useAppStore()
 const nodesStore = useNodesStore()
 const { motionReduced } = useMotionPreference()
+const { announce } = useAnnouncer()
 const isRefreshing = ref(false)
 const liveStatusText = computed(() => {
   if (appStore.connectionError)
@@ -47,11 +48,13 @@ async function handleLiveStatusClick() {
   if (!manager)
     return
   isRefreshing.value = true
+  announce('正在刷新节点状态')
   try {
     if (nodesStore.activeTransport === 'http' && appStore.rpcTransportMode === 'websocket')
       await manager.reconnectWebSocket()
     else
       await manager.refreshNow()
+    announce('节点状态已更新')
   }
   finally {
     window.setTimeout(() => {
@@ -102,6 +105,9 @@ function clearLeaveTimers() {
 }
 
 function jumpToSetting(event?: MouseEvent) {
+  if (event && (event.metaKey || event.ctrlKey || event.shiftKey || event.button === 1))
+    return
+  event?.preventDefault()
   if (leavingForAdmin.value)
     return
   closeAppearancePanel(false)
@@ -123,6 +129,16 @@ function jumpToSetting(event?: MouseEvent) {
   scheduleLeaveTask(() => {
     location.href = '/admin'
   }, 760)
+}
+
+function handleAdminCancelKeydown(event: KeyboardEvent) {
+  if (!leavingForAdmin.value || event.key !== 'Escape')
+    return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  clearLeaveTimers()
+  leavingForAdmin.value = false
+  announce('已取消前往管理控制台')
 }
 
 function handleButtonClick(action: string, event: MouseEvent) {
@@ -154,10 +170,12 @@ watch(() => appStore.brandLogoUrl, () => {
 onMounted(() => {
   registerAppearanceButton(document.querySelector('[data-action="toggleAppearance"]'))
   window.addEventListener('pageshow', handlePageShow)
+  window.addEventListener('keydown', handleAdminCancelKeydown, true)
 })
 
 onUnmounted(() => {
   window.removeEventListener('pageshow', handlePageShow)
+  window.removeEventListener('keydown', handleAdminCancelKeydown, true)
   clearLeaveTimers()
 })
 </script>
@@ -166,7 +184,7 @@ onUnmounted(() => {
   <header v-bind="$attrs" class="lnl-header" :class="{ 'is-scrolled': isScrolled }">
     <div class="lnl-header-inner max-w-[1680px] mx-auto">
       <DataTooltip class="lnl-identity-wrap" portal content="返回监控总览" placement="bottom" touch-mode="ignore" content-class="whitespace-nowrap px-2 py-1 text-[11px]">
-        <button class="lnl-identity" type="button" @click="router.push('/')">
+        <RouterLink class="lnl-identity" to="/">
           <span class="lnl-identity-mark" data-vt="brand-mark">
             <img v-if="logoVisible" :src="appStore.brandLogoUrl" alt="" @error="handleLogoError">
             <BrandMark v-else class="size-full" />
@@ -175,26 +193,38 @@ onUnmounted(() => {
             <b>{{ appStore.brandName }}</b>
             <small>{{ appStore.brandShortName.toUpperCase() }} / {{ appStore.brandHeaderSubtitle }}</small>
           </span>
-        </button>
+        </RouterLink>
       </DataTooltip>
       <DataTooltip class="lnl-header-state-wrap" portal :content="nodesStore.activeTransport === 'http' && appStore.rpcTransportMode === 'websocket' ? '点击重试 WebSocket 并刷新' : '点击立即刷新节点状态'" placement="bottom" touch-mode="ignore" content-class="whitespace-nowrap px-2 py-1 text-[11px]">
         <button
           type="button"
           class="lnl-header-state lnl-header-state-btn"
           :class="[liveStatusClass, { 'is-refreshing': isRefreshing }]"
+          :aria-busy="isRefreshing"
           :aria-label="`当前链路状态：${liveStatusText}，点击刷新`"
           @click="handleLiveStatusClick"
         >
-          <i /> {{ liveStatusText }}
+          <i aria-hidden="true" /> <span class="lnl-header-state-label">{{ liveStatusText }}</span>
         </button>
       </DataTooltip>
       <nav class="lnl-header-actions" aria-label="页面操作">
         <DataTooltip v-for="button in actionButtons" :key="button.action" portal :disabled="button.action === 'toggleAppearance' && appearancePanelOpen" :content="button.title" placement="bottom" touch-mode="ignore" content-class="whitespace-nowrap text-[11px] px-2">
+          <a
+            v-if="button.action === 'jumpToSetting'"
+            href="/admin"
+            class="lnl-header-action inline-flex size-8 items-center justify-center rounded-[var(--lnl-radius-control)] text-foreground transition-colors"
+            :class="{ 'is-leaving': leavingForAdmin }"
+            :data-action="button.action"
+            :aria-label="button.title"
+            @click="jumpToSetting($event)"
+          >
+            <Icon :icon="button.icon" :width="18" :height="18" />
+          </a>
           <Button
+            v-else
             variant="ghost"
             size="icon-sm"
             class="lnl-header-action"
-            :class="{ 'is-leaving': leavingForAdmin && button.action === 'jumpToSetting' }"
             :data-action="button.action"
             :data-vt="button.action === 'toggleAppearance' ? 'appearance-trigger' : undefined"
             :aria-label="button.title"

@@ -3,7 +3,7 @@ import type { NodeData } from '@/stores/nodes'
 import { Icon } from '@iconify/vue'
 import { useDocumentVisibility, useIntervalFn, useNow } from '@vueuse/core'
 import { computed, defineAsyncComponent, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -12,8 +12,10 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Empty } from '@/components/ui/empty'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useAnnouncer } from '@/composables/useAnnouncer'
 import { useAppearanceController } from '@/composables/useAppearanceController'
 import { useBackgroundSurface } from '@/composables/useBackgroundSurface'
+import { CARD_SORT_OPTIONS, formatRegionFilterLabel, isEditableElement, isOverlayBlockingShortcuts, useFilteredNodes } from '@/composables/useFilteredNodes'
 import { useFinanceRates } from '@/composables/useFinanceRates'
 import { useMotionPreference } from '@/composables/useMotionPreference'
 import { setSharedPingPollingPaused } from '@/composables/useNodePingStats'
@@ -22,7 +24,7 @@ import { useAppStore } from '@/stores/app'
 import { useNodesStore } from '@/stores/nodes'
 import * as financeHelper from '@/utils/financeHelper'
 import { isNodeInGroup } from '@/utils/groupHelper'
-import { isNodeMatchSearch } from '@/utils/helper'
+import { getInitManager } from '@/utils/init'
 import { isMobileLike, MOBILE_NO_MOVE_CLASS } from '@/utils/mobilePerf'
 
 defineOptions({ name: 'HomeView' })
@@ -42,6 +44,8 @@ const { closeAppearancePanel, shellMorphActive } = useAppearanceController()
 const { pickSurfaceClass } = useBackgroundSurface()
 const nodesStore = useNodesStore()
 const router = useRouter()
+const route = useRoute()
+const { announce } = useAnnouncer()
 const { rates: exchangeRates, ensureFinanceRates } = useFinanceRates()
 const { now, pause: pauseClock, resume: resumeClock } = useNow({ interval: 60_000, controls: true })
 const documentVisibility = useDocumentVisibility()
@@ -189,9 +193,17 @@ let interactionRun = 0
 const onlineNodeCount = computed(() => nodesStore.onlineCount)
 const totalNodeCount = computed(() => nodesStore.totalCount)
 
-const groupNodeList = computed(() => {
-  return nodesStore.nodes.filter(node => isNodeInGroup(node.group, appStore.nodeSelectedGroup))
-})
+const isRetryingConnection = ref(false)
+let announceDebounceTimer: number | null = null
+let syncingFromUrl = false
+
+const {
+  groupNodes: groupNodeList,
+  filteredNodes: nodeList,
+  hasAnyActiveFilter,
+  setCardSortKey,
+  toggleSortOrder,
+} = useFilteredNodes(debouncedSearchText)
 
 const sampledGroupNodeList = computed(() => {
   return nodesStore.earthNodes.filter(node => isNodeInGroup(node.group, appStore.nodeSelectedGroup))
@@ -199,6 +211,7 @@ const sampledGroupNodeList = computed(() => {
 
 const hasHiddenNodes = computed(() => appStore.isLoggedIn && nodesStore.nodes.some(node => node.hidden))
 const offlineGroupCount = computed(() => groupNodeList.value.filter(node => !node.online).length)
+const offlineTotalCount = computed(() => nodesStore.nodes.filter(node => !node.online && (appStore.isLoggedIn || !node.hidden)).length)
 const showFilterBar = computed(() =>
   offlineGroupCount.value > 0
   || hasHiddenNodes.value
@@ -207,59 +220,149 @@ const showFilterBar = computed(() =>
   || Boolean(appStore.nodeTagFilter)
   || (appStore.nodeViewMode === 'card' && groupNodeList.value.length > 1),
 )
-const hasActiveSubFilters = computed(() =>
-  appStore.nodeStatusFilter !== 'all'
-  || Boolean(appStore.nodeRegionFilter)
-  || Boolean(appStore.nodeTagFilter)
-  || (appStore.isLoggedIn && !appStore.nodeShowHidden),
-)
+const formattedRegionFilter = computed(() => formatRegionFilterLabel(appStore.nodeRegionFilter))
 
-const cardSortOptions = [
-  { key: '', label: '默认权重' },
-  { key: 'name', label: '名称' },
-  { key: 'cpu', label: 'CPU' },
-  { key: 'mem', label: '内存' },
-  { key: 'rate', label: '速率' },
-  { key: 'uptime', label: '运行时间' },
-]
+const emptyFilterDescription = computed(() => {
+  const reasons: string[] = []
+  const query = debouncedSearchText.value.trim()
+  if (query)
+    reasons.push(`关键词“${query}”`)
+  if (appStore.nodeSelectedGroup !== 'all')
+    reasons.push(`分组“${appStore.nodeSelectedGroup}”`)
+  if (appStore.nodeStatusFilter === 'online')
+    reasons.push('仅在线')
+  else if (appStore.nodeStatusFilter === 'offline')
+    reasons.push('仅离线')
+  if (appStore.nodeRegionFilter.trim())
+    reasons.push(`地区“${formattedRegionFilter.value}”`)
+  if (appStore.nodeTagFilter.trim())
+    reasons.push(`标签“${appStore.nodeTagFilter}”`)
+  if (appStore.isLoggedIn && !appStore.nodeShowHidden)
+    reasons.push('已过滤隐藏节点')
+  if (reasons.length === 0)
+    return '暂无节点'
+  return `在当前筛选（${reasons.join(' · ')}）下未找到匹配节点`
+})
 
-function getMemPct(node: { ram?: number, mem_total?: number }): number {
-  return (node.mem_total ?? 0) > 0 ? Math.min(100, Math.max(0, ((node.ram ?? 0) / (node.mem_total ?? 1)) * 100)) : 0
+function applyQueryFiltersFromRoute() {
+  if (route.name !== 'home')
+    return
+  syncingFromUrl = true
+  const q = route.query
+  const str = (val: unknown) => typeof val === 'string' ? val : ''
+  const group = str(q.group).trim()
+  if (group)
+    appStore.nodeSelectedGroup = group
+  const status = str(q.status).trim()
+  if (status === 'online' || status === 'offline' || status === 'all')
+    appStore.nodeStatusFilter = status
+  const region = str(q.region).trim()
+  if (region)
+    appStore.nodeRegionFilter = region
+  const tag = str(q.tag).trim()
+  if (tag)
+    appStore.nodeTagFilter = tag
+  const search = str(q.q)
+  if (search) {
+    searchText.value = search
+    debouncedSearchText.value = search
+    searchOpen.value = true
+  }
+  const sort = str(q.sort).trim()
+  if (sort && CARD_SORT_OPTIONS.some(opt => opt.value === sort)) {
+    appStore.nodeSortKey = sort
+    const order = str(q.order).trim()
+    appStore.nodeSortOrder = order === 'desc' ? 'desc' : order === 'asc' ? 'asc' : (sort === 'name' ? 'asc' : 'desc')
+  }
+  void nextTick(() => {
+    syncingFromUrl = false
+  })
 }
 
-const nodeList = computed(() => {
-  let filtered = groupNodeList.value
-  if (appStore.isLoggedIn && !appStore.nodeShowHidden)
-    filtered = filtered.filter(node => !node.hidden)
-  if (appStore.nodeStatusFilter === 'online')
-    filtered = filtered.filter(node => node.online)
-  else if (appStore.nodeStatusFilter === 'offline')
-    filtered = filtered.filter(node => !node.online)
-  if (appStore.nodeRegionFilter)
-    filtered = filtered.filter(node => (node.region || '').trim().toUpperCase().includes(appStore.nodeRegionFilter.toUpperCase()))
-  if (appStore.nodeTagFilter) {
-    const targetTag = appStore.nodeTagFilter.toLowerCase()
-    filtered = filtered.filter(node => (node.tags || '').toLowerCase().includes(targetTag))
+function syncFiltersToUrl() {
+  if (!homeActive.value || appStore.isEditorial || syncingFromUrl || route.name !== 'home')
+    return
+  const nextQuery: Record<string, string> = {}
+  if (appStore.nodeSelectedGroup !== 'all')
+    nextQuery.group = appStore.nodeSelectedGroup
+  if (appStore.nodeStatusFilter !== 'all')
+    nextQuery.status = appStore.nodeStatusFilter
+  if (appStore.nodeRegionFilter.trim())
+    nextQuery.region = appStore.nodeRegionFilter.trim()
+  if (appStore.nodeTagFilter.trim())
+    nextQuery.tag = appStore.nodeTagFilter.trim()
+  if (debouncedSearchText.value.trim())
+    nextQuery.q = debouncedSearchText.value.trim()
+  if (appStore.nodeSortKey) {
+    nextQuery.sort = appStore.nodeSortKey
+    nextQuery.order = appStore.nodeSortOrder
   }
-  if (debouncedSearchText.value.trim()) {
-    filtered = filtered.filter(n => isNodeMatchSearch(n, debouncedSearchText.value))
+  const currentKeys = Object.keys(route.query).sort()
+  const nextKeys = Object.keys(nextQuery).sort()
+  const same = currentKeys.length === nextKeys.length
+    && nextKeys.every(key => String(route.query[key] ?? '') === nextQuery[key])
+  if (!same)
+    void router.replace({ name: 'home', query: nextQuery })
+}
+
+watch(
+  [
+    () => appStore.nodeSelectedGroup,
+    () => appStore.nodeStatusFilter,
+    () => appStore.nodeRegionFilter,
+    () => appStore.nodeTagFilter,
+    debouncedSearchText,
+    () => appStore.nodeSortKey,
+    () => appStore.nodeSortOrder,
+  ],
+  () => {
+    syncFiltersToUrl()
+    if (announceDebounceTimer !== null)
+      window.clearTimeout(announceDebounceTimer)
+    announceDebounceTimer = window.setTimeout(() => {
+      announceDebounceTimer = null
+      if (homeActive.value && !appStore.isEditorial && hasAnyActiveFilter.value)
+        announce(`已筛选出 ${nodeList.value.length} 个节点，共 ${groupNodeList.value.length} 个`)
+    }, 260)
+  },
+)
+
+function handleOnlineStatusClick() {
+  if (offlineTotalCount.value <= 0 && appStore.nodeStatusFilter !== 'offline')
+    return
+  appStore.nodeStatusFilter = appStore.nodeStatusFilter === 'offline' ? 'all' : 'offline'
+  announce(appStore.nodeStatusFilter === 'offline' ? '已筛选离线节点' : '已恢复显示全部节点')
+}
+
+async function handleRetryConnection() {
+  if (isRetryingConnection.value)
+    return
+  const manager = getInitManager()
+  if (!manager)
+    return
+  isRetryingConnection.value = true
+  try {
+    await manager.reconnectWebSocket()
+    announce('已尝试重新连接并刷新节点状态')
   }
-  const sortKey = appStore.nodeSortKey
-  if (sortKey && appStore.nodeViewMode === 'card') {
-    const dir = appStore.nodeSortOrder === 'desc' ? -1 : 1
-    filtered = [...filtered].sort((a, b) => {
-      switch (sortKey) {
-        case 'name': return dir * a.name.localeCompare(b.name, 'zh-CN', { numeric: true })
-        case 'cpu': return dir * ((a.cpu ?? 0) - (b.cpu ?? 0))
-        case 'mem': return dir * (getMemPct(a) - getMemPct(b))
-        case 'rate': return dir * (((a.net_out ?? 0) + (a.net_in ?? 0)) - ((b.net_out ?? 0) + (b.net_in ?? 0)))
-        case 'uptime': return dir * ((a.uptime ?? 0) - (b.uptime ?? 0))
-        default: return 0
-      }
-    })
+  finally {
+    isRetryingConnection.value = false
   }
-  return filtered
-})
+}
+
+async function clearRegionFilter() {
+  appStore.nodeRegionFilter = ''
+  announce('已清除地区筛选')
+  await nextTick()
+  document.querySelector<HTMLElement>('.lnl-filter-bar button, #node-search')?.focus({ preventScroll: true })
+}
+
+async function clearTagFilter() {
+  appStore.nodeTagFilter = ''
+  announce('已清除标签筛选')
+  await nextTick()
+  document.querySelector<HTMLElement>('.lnl-filter-bar button, #node-search')?.focus({ preventScroll: true })
+}
 
 const { revealActive: cardRevealActive, cancelReveal: cancelCardReveal } = useStaggeredReveal({
   itemCount: () => nodeList.value.length,
@@ -272,6 +375,13 @@ const { revealActive: cardRevealActive, cancelReveal: cancelCardReveal } = useSt
   maxSteps: 12,
   durationMs: 520,
 })
+
+function handleToggleSortOrder() {
+  cancelCardReveal()
+  beginSearchReorderMotion()
+  toggleSortOrder()
+  finishSearchReorderMotionLater()
+}
 
 watch(() => appStore.nodeViewMode, (mode) => {
   pendingViewMode.value = mode
@@ -329,14 +439,7 @@ function handleCardSortChange(event: Event) {
   const value = (event.target as HTMLSelectElement).value
   cancelCardReveal()
   beginSearchReorderMotion()
-  if (!value) {
-    appStore.nodeSortKey = null
-    appStore.nodeSortOrder = 'asc'
-  }
-  else {
-    appStore.nodeSortKey = value
-    appStore.nodeSortOrder = value === 'name' ? 'asc' : 'desc'
-  }
+  setCardSortKey(value)
   finishSearchReorderMotionLater()
 }
 
@@ -396,7 +499,22 @@ async function toggleNodeSearch() {
 }
 
 async function handleSearchKeydown(event: KeyboardEvent) {
-  if (event.key !== 'Escape' || event.defaultPrevented)
+  if (event.defaultPrevented)
+    return
+  if (event.key === 'Enter' && nodeList.value.length > 0 && !event.isComposing) {
+    event.preventDefault()
+    const firstNode = nodeList.value[0]
+    if (firstNode)
+      handleNodeClick(firstNode)
+    return
+  }
+  if (event.key === 'ArrowDown' && nodeList.value.length > 0) {
+    event.preventDefault()
+    const first = document.querySelector<HTMLElement>('.lnl-node-card-item a, .lnl-node-card-item [role="button"], .lnl-node-list a, .lnl-node-list [role="button"], .lnl-node-list tr[tabindex]')
+    first?.focus({ preventScroll: false })
+    return
+  }
+  if (event.key !== 'Escape')
     return
   event.preventDefault()
   event.stopPropagation()
@@ -420,16 +538,14 @@ function clearNodeSearch() {
 }
 
 function resetEmptyFilter() {
-  if (debouncedSearchText.value.trim() || searchText.value.trim() || hasActiveSubFilters.value) {
-    beginSearchReorderMotion()
-    appStore.resetNodeFilters()
-    appStore.nodeShowHidden = true
-    debouncedSearchText.value = ''
-    finishSearchReorderMotionLater()
-    return
-  }
-  if (appStore.nodeSelectedGroup !== 'all')
-    appStore.nodeSelectedGroup = 'all'
+  cancelCardReveal()
+  beginSearchReorderMotion()
+  appStore.resetNodeFilters()
+  appStore.nodeShowHidden = true
+  appStore.nodeSelectedGroup = 'all'
+  debouncedSearchText.value = ''
+  finishSearchReorderMotionLater()
+  announce('已重置全部筛选条件')
 }
 
 function handleGlobalKeydown(event: KeyboardEvent) {
@@ -437,10 +553,7 @@ function handleGlobalKeydown(event: KeyboardEvent) {
     return
   if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey)
     return
-  const target = event.target instanceof HTMLElement ? event.target : null
-  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable))
-    return
-  if (document.querySelector('.lnl-ping-dialog[data-state="open"], #lnl-appearance-panel, .lnl-finance-popover.is-open, [role="menu"][data-state="open"]'))
+  if (isEditableElement(event.target) || isOverlayBlockingShortcuts())
     return
   event.preventDefault()
   if (searchOpen.value) {
@@ -451,6 +564,7 @@ function handleGlobalKeydown(event: KeyboardEvent) {
 }
 
 onMounted(() => {
+  applyQueryFiltersFromRoute()
   setSharedPingPollingPaused(false)
   window.addEventListener('keydown', handleGlobalKeydown)
 })
@@ -574,6 +688,10 @@ onBeforeUnmount(() => {
     window.clearTimeout(viewSwapResetTimer)
     viewSwapResetTimer = null
   }
+  if (announceDebounceTimer !== null) {
+    window.clearTimeout(announceDebounceTimer)
+    announceDebounceTimer = null
+  }
   window.removeEventListener('keydown', handleGlobalKeydown)
   homeActive.value = false
   setSharedPingPollingPaused(false)
@@ -627,8 +745,39 @@ function clearLeavingNodeRect(element: Element) {
           {{ appStore.brandHeroTitle }}
         </h1>
         <dl class="lnl-dashboard-status">
-          <div><dt>ONLINE</dt><dd>{{ onlineNodeCount }}<span>/ {{ totalNodeCount }}</span></dd></div>
-          <div><dt>TRANSPORT</dt><dd>{{ (nodesStore.activeTransport || appStore.rpcTransportMode).toUpperCase() }}</dd></div>
+          <div>
+            <dt>ONLINE</dt>
+            <dd>
+              <button
+                v-if="offlineTotalCount > 0 || appStore.nodeStatusFilter === 'offline'"
+                type="button"
+                class="lnl-status-action"
+                :class="{ 'is-active': appStore.nodeStatusFilter === 'offline' }"
+                :aria-pressed="appStore.nodeStatusFilter === 'offline'"
+                :title="appStore.nodeStatusFilter === 'offline' ? '点击恢复全部节点' : `点击筛选 ${offlineTotalCount} 台离线节点`"
+                @click="handleOnlineStatusClick"
+              >
+                {{ onlineNodeCount }}<span>/ {{ totalNodeCount }}</span>
+              </button>
+              <template v-else>
+                {{ onlineNodeCount }}<span>/ {{ totalNodeCount }}</span>
+              </template>
+            </dd>
+          </div>
+          <div>
+            <dt>TRANSPORT</dt>
+            <dd>
+              <button
+                type="button"
+                class="lnl-status-action"
+                :disabled="isRetryingConnection"
+                title="点击刷新并尝试重连"
+                @click="handleRetryConnection"
+              >
+                {{ (nodesStore.activeTransport || appStore.rpcTransportMode).toUpperCase() }}
+              </button>
+            </dd>
+          </div>
           <div class="lnl-dashboard-status-aux" :class="{ 'is-urgent': auxiliaryStatus.urgent }">
             <Transition :name="motionReduced ? undefined : 'status-rotate'" :mode="motionReduced ? undefined : 'out-in'">
               <div
@@ -648,10 +797,25 @@ function clearLeavingNodeRect(element: Element) {
       <div v-if="appStore.connectionError" class="alert lnl-link-interruption px-4">
         <Alert
           variant="destructive"
+          role="alert"
           :class="pickSurfaceClass('border border-red-500/20 bg-red-400/8 rounded-[var(--lnl-radius-card)]', 'border border-red-400/25 bg-red-400/10 rounded-[var(--lnl-radius-card)]')"
         >
-          <AlertTitle>RPC 服务错误</AlertTitle>
-          <AlertDescription>连接服务器失败，请检查网络设置或刷新页面后再试。</AlertDescription>
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <AlertTitle>RPC 服务错误</AlertTitle>
+              <AlertDescription>连接服务器失败，请检查网络设置或点击右侧按钮重试。</AlertDescription>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              class="shrink-0 rounded-full text-xs"
+              :disabled="isRetryingConnection"
+              @click="handleRetryConnection"
+            >
+              <Icon icon="tabler:refresh" :width="13" :height="13" :class="isRetryingConnection ? 'animate-spin' : ''" aria-hidden="true" />
+              {{ isRetryingConnection ? '重连中…' : '立即重试' }}
+            </Button>
+          </div>
         </Alert>
       </div>
 
@@ -731,7 +895,7 @@ function clearLeavingNodeRect(element: Element) {
                   </Transition>
                 </Button>
               </div>
-              <div class="lnl-node-search-drawer" :class="{ 'is-open': searchOpen }">
+              <div class="lnl-node-search-drawer" :class="{ 'is-open': searchOpen }" :inert="!searchOpen">
                 <div class="lnl-node-search-drawer-inner">
                   <div class="lnl-node-search-field" @keydown="handleSearchKeydown">
                     <span class="lnl-node-search-icon" aria-hidden="true">
@@ -740,7 +904,9 @@ function clearLeavingNodeRect(element: Element) {
                     <Input
                       id="node-search"
                       v-model="searchText"
+                      type="search"
                       name="node-search"
+                      aria-label="搜索节点"
                       placeholder="搜索节点名称、地区、系统..."
                       :tabindex="searchOpen ? 0 : -1"
                       :aria-hidden="!searchOpen"
@@ -761,8 +927,8 @@ function clearLeavingNodeRect(element: Element) {
                       </Transition>
                       <span
                         class="lnl-node-search-meta"
-                        :class="{ 'is-filtered': Boolean(debouncedSearchText.trim()) }"
-                      >{{ debouncedSearchText.trim() ? `${nodeList.length} / ${groupNodeList.length}` : `${groupNodeList.length} 个节点` }}</span>
+                        :class="{ 'is-filtered': hasAnyActiveFilter }"
+                      >{{ hasAnyActiveFilter ? `${nodeList.length} / ${groupNodeList.length}` : `${groupNodeList.length} 个节点` }}</span>
                       <kbd class="lnl-node-search-kbd hidden sm:inline-flex" aria-hidden="true">ESC</kbd>
                     </div>
                   </div>
@@ -771,34 +937,83 @@ function clearLeavingNodeRect(element: Element) {
             </div>
             <div v-if="showFilterBar" class="lnl-filter-bar pointer-events-auto">
               <div v-if="offlineGroupCount > 0 || appStore.nodeStatusFilter !== 'all'" class="lnl-filter-pills" role="group" aria-label="在线状态筛选">
-                <button type="button" class="lnl-filter-pill" :class="{ 'is-active': appStore.nodeStatusFilter === 'all' }" @click="appStore.nodeStatusFilter = 'all'">
+                <button
+                  type="button"
+                  class="lnl-filter-pill"
+                  :class="{ 'is-active': appStore.nodeStatusFilter === 'all' }"
+                  :aria-pressed="appStore.nodeStatusFilter === 'all'"
+                  @click="appStore.nodeStatusFilter = 'all'"
+                >
                   全部
                 </button>
-                <button type="button" class="lnl-filter-pill" :class="{ 'is-active': appStore.nodeStatusFilter === 'online' }" @click="appStore.nodeStatusFilter = 'online'">
+                <button
+                  type="button"
+                  class="lnl-filter-pill"
+                  :class="{ 'is-active': appStore.nodeStatusFilter === 'online' }"
+                  :aria-pressed="appStore.nodeStatusFilter === 'online'"
+                  @click="appStore.nodeStatusFilter = 'online'"
+                >
                   在线
                 </button>
-                <button type="button" class="lnl-filter-pill" :class="{ 'is-active': appStore.nodeStatusFilter === 'offline' }" @click="appStore.nodeStatusFilter = 'offline'">
+                <button
+                  type="button"
+                  class="lnl-filter-pill"
+                  :class="{ 'is-active': appStore.nodeStatusFilter === 'offline' }"
+                  :aria-pressed="appStore.nodeStatusFilter === 'offline'"
+                  @click="appStore.nodeStatusFilter = 'offline'"
+                >
                   离线 ({{ offlineGroupCount }})
                 </button>
               </div>
-              <button v-if="appStore.nodeRegionFilter" type="button" class="lnl-filter-chip" @click="appStore.nodeRegionFilter = ''">
-                地区：{{ appStore.nodeRegionFilter }} <span aria-hidden="true">×</span>
+              <button
+                v-if="appStore.nodeRegionFilter"
+                type="button"
+                class="lnl-filter-chip"
+                :aria-label="`移除地区筛选：${formattedRegionFilter}`"
+                @click="clearRegionFilter"
+              >
+                地区：{{ formattedRegionFilter }} <Icon icon="lucide:x" :width="11" :height="11" aria-hidden="true" />
               </button>
-              <button v-if="appStore.nodeTagFilter" type="button" class="lnl-filter-chip" @click="appStore.nodeTagFilter = ''">
-                标签：{{ appStore.nodeTagFilter }} <span aria-hidden="true">×</span>
+              <button
+                v-if="appStore.nodeTagFilter"
+                type="button"
+                class="lnl-filter-chip"
+                :aria-label="`移除标签筛选：${appStore.nodeTagFilter}`"
+                @click="clearTagFilter"
+              >
+                标签：{{ appStore.nodeTagFilter }} <Icon icon="lucide:x" :width="11" :height="11" aria-hidden="true" />
               </button>
-              <button v-if="hasHiddenNodes" type="button" class="lnl-filter-pill" :class="{ 'is-active': appStore.nodeShowHidden }" @click="appStore.nodeShowHidden = !appStore.nodeShowHidden">
+              <button
+                v-if="hasHiddenNodes"
+                type="button"
+                class="lnl-filter-pill"
+                :class="{ 'is-active': appStore.nodeShowHidden }"
+                :aria-pressed="appStore.nodeShowHidden"
+                @click="appStore.nodeShowHidden = !appStore.nodeShowHidden"
+              >
                 {{ appStore.nodeShowHidden ? '显示隐藏节点' : '已过滤隐藏节点' }}
               </button>
-              <button v-if="hasActiveSubFilters" type="button" class="lnl-filter-reset" @click="resetEmptyFilter">
-                清除筛选
+              <button v-if="hasAnyActiveFilter" type="button" class="lnl-filter-reset" @click="resetEmptyFilter">
+                重置全部筛选
               </button>
-              <label v-if="appStore.nodeViewMode === 'card' && groupNodeList.length > 1" class="lnl-card-sort ml-auto">
-                <span class="sr-only">卡片排序</span>
-                <select :value="appStore.nodeSortKey || ''" aria-label="卡片排序" @change="handleCardSortChange">
-                  <option v-for="opt in cardSortOptions" :key="opt.key || 'default'" :value="opt.key">{{ opt.label }}</option>
-                </select>
-              </label>
+              <div v-if="appStore.nodeViewMode === 'card' && groupNodeList.length > 1" class="lnl-card-sort-group ml-auto">
+                <label class="lnl-card-sort">
+                  <span class="sr-only">卡片排序</span>
+                  <select :value="appStore.nodeSortKey || ''" aria-label="卡片排序" @change="handleCardSortChange">
+                    <option v-for="opt in CARD_SORT_OPTIONS" :key="opt.value || 'default'" :value="opt.value">{{ opt.label }}</option>
+                  </select>
+                </label>
+                <button
+                  v-if="appStore.nodeSortKey"
+                  type="button"
+                  class="lnl-card-sort-dir"
+                  :aria-label="appStore.nodeSortOrder === 'asc' ? '当前升序，点击切换为降序' : '当前降序，点击切换为升序'"
+                  :title="appStore.nodeSortOrder === 'asc' ? '升序' : '降序'"
+                  @click="handleToggleSortOrder"
+                >
+                  <Icon :icon="appStore.nodeSortOrder === 'asc' ? 'tabler:arrow-up' : 'tabler:arrow-down'" :width="13" :height="13" aria-hidden="true" />
+                </button>
+              </div>
             </div>
             <TabsContent :value="appStore.nodeSelectedGroup" class="pointer-events-auto">
               <Transition
@@ -836,6 +1051,7 @@ function clearLeavingNodeRect(element: Element) {
                   key="list"
                   :nodes="nodeList"
                   :transition-key="appStore.nodeSelectedGroup"
+                  :suppress-appear="isViewSwapping"
                   @click="handleNodeClick"
                   @ping-click="handlePingClick"
                 />
@@ -855,17 +1071,15 @@ function clearLeavingNodeRect(element: Element) {
                 </div>
               </div>
               <div v-else class="text-muted-foreground text-center py-8 flex flex-col items-center gap-3">
-                <Empty
-                  :description="debouncedSearchText.trim() ? `未找到与“${debouncedSearchText.trim()}”匹配的节点` : appStore.nodeSelectedGroup !== 'all' ? '当前分组暂无节点' : '暂无节点'"
-                />
+                <Empty :description="emptyFilterDescription" />
                 <Button
-                  v-if="debouncedSearchText.trim() || (appStore.nodeSelectedGroup !== 'all' && nodesStore.nodes.length > 0)"
+                  v-if="hasAnyActiveFilter && nodesStore.nodes.length > 0"
                   variant="outline"
                   size="sm"
                   class="rounded-full text-xs"
                   @click="resetEmptyFilter"
                 >
-                  {{ debouncedSearchText.trim() ? '清空搜索' : '查看全部节点' }}
+                  重置全部筛选
                 </Button>
               </div>
             </TabsContent>
@@ -884,7 +1098,7 @@ function clearLeavingNodeRect(element: Element) {
               class="lnl-ping-dialog-index inline-grid size-[38px] shrink-0 place-items-center rounded-[10px] border font-mono text-[10px] font-semibold leading-none tracking-[0.08em]"
               aria-hidden="true"
             >PING</span>
-            <div class="min-w-0">
+            <div class="min-w-0 flex-1">
               <span class="lnl-ping-dialog-kicker mb-[3px] block font-mono text-[9.5px] font-medium leading-[1.3] tracking-[0.13em]">NETWORK QUALITY / ACTIVE PROBES</span>
               <DialogTitle class="truncate text-base font-semibold sm:text-lg">
                 {{ selectedPingNode.name }} 延迟与丢包
@@ -893,6 +1107,14 @@ function clearLeavingNodeRect(element: Element) {
                 查看 {{ selectedPingNode.name }} 各探测线路的延迟与丢包历史趋势
               </DialogDescription>
             </div>
+            <RouterLink
+              :to="{ name: 'instance-detail', params: { id: selectedPingNode.uuid } }"
+              class="lnl-ping-detail-link shrink-0"
+              @click="pingDialogOpen = false"
+            >
+              <span>查看详情</span>
+              <Icon icon="tabler:arrow-right" :width="13" :height="13" aria-hidden="true" />
+            </RouterLink>
           </DialogHeader>
           <div class="lnl-ping-dialog-body max-h-[calc(92dvh-64px)] overflow-y-auto p-2 sm:p-3">
             <PingChart :uuid="selectedPingNode.uuid" />
@@ -940,7 +1162,7 @@ function clearLeavingNodeRect(element: Element) {
 }
 
 .lnl-node-loading-indicator small {
-  font: 9px/1.2 var(--font-mono);
+  font: 10px/1.2 var(--font-mono);
   letter-spacing: 0.04em;
 }
 
@@ -1260,8 +1482,105 @@ function clearLeavingNodeRect(element: Element) {
     transform 120ms var(--lnl-ease-out);
 }
 
+.lnl-status-action {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  border-radius: 6px;
+  transition:
+    color 150ms var(--lnl-ease-out),
+    opacity 150ms var(--lnl-ease-out);
+}
+
+.lnl-status-action:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--lnl-green) 52%, transparent);
+  outline-offset: 2px;
+}
+
+.lnl-status-action.is-active {
+  color: var(--lnl-green);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lnl-status-action:hover:not(:disabled) {
+    color: var(--lnl-green);
+  }
+}
+
+.lnl-status-action:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.lnl-ping-detail-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--lnl-line);
+  border-radius: 999px;
+  background: var(--lnl-surface-inner);
+  color: var(--foreground);
+  font-size: 11.5px;
+  font-weight: 500;
+  text-decoration: none;
+  transition:
+    color 150ms var(--lnl-ease-out),
+    border-color 150ms var(--lnl-ease-out),
+    background-color 150ms var(--lnl-ease-out),
+    transform 120ms var(--lnl-ease-out);
+}
+
+.lnl-ping-detail-link:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--lnl-green) 52%, transparent);
+  outline-offset: 2px;
+}
+
+.lnl-ping-detail-link:active {
+  transform: scale(0.96);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lnl-ping-detail-link:hover {
+    border-color: color-mix(in srgb, var(--lnl-green) 42%, var(--lnl-line));
+    background: color-mix(in srgb, var(--lnl-green) 11%, var(--lnl-surface-raised));
+    color: var(--lnl-green);
+  }
+}
+
+.lnl-filter-pill:focus-visible,
+.lnl-filter-chip:focus-visible,
+.lnl-filter-reset:focus-visible,
+.lnl-card-sort-dir:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--lnl-green) 52%, transparent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lnl-filter-pill:hover:not(.is-active),
+  .lnl-filter-reset:hover {
+    border-color: color-mix(in srgb, var(--lnl-green) 36%, var(--lnl-line));
+    color: var(--foreground);
+  }
+
+  .lnl-filter-chip:hover {
+    border-color: color-mix(in srgb, var(--lnl-green) 56%, var(--lnl-line));
+  }
+
+  .lnl-card-sort-dir:hover {
+    border-color: color-mix(in srgb, var(--lnl-green) 42%, var(--lnl-line));
+    color: var(--lnl-green);
+  }
+}
+
 .lnl-filter-pill:active,
-.lnl-filter-chip:active {
+.lnl-filter-chip:active,
+.lnl-filter-reset:active,
+.lnl-card-sort-dir:active {
   transform: scale(0.96);
 }
 
@@ -1277,6 +1596,12 @@ function clearLeavingNodeRect(element: Element) {
   background: transparent;
 }
 
+.lnl-card-sort-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .lnl-card-sort select {
   height: 26px;
   padding: 0 8px;
@@ -1286,6 +1611,22 @@ function clearLeavingNodeRect(element: Element) {
   color: var(--muted-foreground);
   font-size: 11px;
   cursor: pointer;
+}
+
+.lnl-card-sort-dir {
+  display: inline-grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border: 1px solid var(--lnl-line);
+  border-radius: 999px;
+  background: var(--lnl-surface-inner);
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition:
+    color 150ms var(--lnl-ease-out),
+    border-color 150ms var(--lnl-ease-out),
+    transform 120ms var(--lnl-ease-out);
 }
 
 .lnl-card-sort select:focus-visible {
@@ -1321,16 +1662,25 @@ function clearLeavingNodeRect(element: Element) {
 }
 
 .lnl-view-swap-enter-active {
-  transition: opacity 120ms var(--lnl-ease-out);
+  transition:
+    opacity 150ms var(--lnl-ease-out),
+    transform 180ms var(--lnl-ease-out);
 }
 
 .lnl-view-swap-leave-active {
-  transition: opacity 140ms var(--lnl-ease-in);
+  transition:
+    opacity 120ms var(--lnl-ease-in),
+    transform 120ms var(--lnl-ease-in);
 }
 
-.lnl-view-swap-enter-from,
+.lnl-view-swap-enter-from {
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+}
+
 .lnl-view-swap-leave-to {
   opacity: 0;
+  transform: translate3d(0, -4px, 0);
 }
 
 .lnl-node-search-input {
@@ -1405,6 +1755,22 @@ function clearLeavingNodeRect(element: Element) {
     flex: 0 0 40px;
     width: 40px;
     height: 40px;
+  }
+
+  .lnl-filter-pill,
+  .lnl-filter-chip,
+  .lnl-filter-reset,
+  .lnl-card-sort select,
+  .lnl-card-sort-dir,
+  .lnl-ping-detail-link {
+    min-height: 44px;
+    height: auto;
+    padding-inline: 12px;
+  }
+
+  .lnl-card-sort-dir {
+    width: 44px;
+    padding-inline: 0;
   }
 }
 

@@ -6,6 +6,7 @@ import BillingPeriodPicker from '@/components/BillingPeriodPicker.vue'
 import { Badge } from '@/components/ui/badge'
 import { CardX } from '@/components/ui/card-x'
 import { DataTooltip } from '@/components/ui/data-tooltip'
+import { useAppearanceController } from '@/composables/useAppearanceController'
 import { useBackgroundSurface } from '@/composables/useBackgroundSurface'
 import { useFinanceRates } from '@/composables/useFinanceRates'
 import { useMotionPreference } from '@/composables/useMotionPreference'
@@ -27,6 +28,7 @@ const emit = defineEmits<{
 
 const appStore = useAppStore()
 const minuteClock = useVisibleMinuteClock()
+const { closeAppearancePanel } = useAppearanceController()
 const { pickSurfaceClass } = useBackgroundSurface()
 const { motionReduced } = useMotionPreference()
 const { rates: exchangeRates, conversionAvailable, ensureFinanceRates } = useFinanceRates()
@@ -194,14 +196,22 @@ function hasRegion(region: string | null | undefined): boolean {
 function openPingDialog() {
   emit('pingClick', props.node)
 }
+
+function handleCardSurfaceClick(event: MouseEvent) {
+  const target = event.target as HTMLElement | null
+  if (target?.closest('a, button, input, select, [role="button"]'))
+    return
+  if (event.metaKey || event.ctrlKey) {
+    window.open(`/instance/${encodeURIComponent(props.node.uuid)}`, '_blank', 'noopener')
+    return
+  }
+  emit('click')
+}
 </script>
 
 <template>
   <CardX
     hoverable
-    role="link"
-    tabindex="0"
-    :aria-label="`${props.node.name} 节点详情`"
     :size="appStore.nodeCardDensity === 'compact' ? 'small' : 'medium'"
     class="node-card h-full w-full cursor-pointer"
     header-class="lnl-node-card-header"
@@ -212,18 +222,21 @@ function openPingDialog() {
       motionReduced && 'is-motion-reduced',
       !props.node.online && 'is-offline',
     ]"
-    @click="emit('click')"
-    @keydown.enter.self="emit('click')"
-    @keydown.space.prevent.self="emit('click')"
+    @click="handleCardSurfaceClick"
   >
     <template #header>
       <div class="lnl-node-identity">
         <span class="lnl-node-status" :class="props.node.online ? 'is-online' : 'is-offline'">
           <i />
         </span>
-        <div class="lnl-node-title" :title="props.node.name">
+        <RouterLink
+          :to="{ name: 'instance-detail', params: { id: props.node.uuid } }"
+          class="lnl-node-title"
+          :title="props.node.name"
+          @click.stop="closeAppearancePanel(false)"
+        >
           {{ props.node.name }}
-        </div>
+        </RouterLink>
         <DataTooltip
           v-if="publicRemarkText"
           portal
@@ -598,16 +611,35 @@ function openPingDialog() {
     background-color 140ms var(--lnl-ease-out);
 }
 
-.lnl-node-tag-btn:hover,
+.lnl-node-tag-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--lnl-green) 48%, transparent);
+  outline-offset: 1px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lnl-node-tag-btn:hover {
+    border-color: color-mix(in srgb, var(--lnl-green) 48%, var(--border));
+    background: color-mix(in srgb, var(--lnl-green) 11%, transparent);
+    color: var(--lnl-green);
+  }
+}
+
 .lnl-node-tag-btn.is-active {
   border-color: color-mix(in srgb, var(--lnl-green) 48%, var(--border));
   background: color-mix(in srgb, var(--lnl-green) 11%, transparent);
   color: var(--lnl-green);
 }
 
+.node-card:has(.lnl-node-title:focus-visible) {
+  border-color: color-mix(in srgb, var(--lnl-green) 52%, var(--lnl-line));
+  outline: 2px solid color-mix(in srgb, var(--lnl-green) 48%, transparent);
+  outline-offset: 2px;
+}
+
 @media (hover: none), (pointer: coarse) {
-  .node-card:active:not(:has(button:active)) {
+  .node-card:active:not(:has(button:active, a:active)) {
     transform: scale(0.992);
+    transition-duration: 110ms;
   }
 }
 
@@ -627,6 +659,7 @@ function openPingDialog() {
   display: flex;
   flex: 1;
   flex-direction: column;
+  gap: 10px;
 }
 
 .lnl-node-identity,
@@ -688,12 +721,18 @@ function openPingDialog() {
   min-width: 0;
   overflow: hidden;
   flex: 1;
+  color: inherit;
   font-size: 15px;
   font-weight: 650;
   letter-spacing: -0.015em;
   line-height: 1.25;
+  text-decoration: none;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.lnl-node-title:focus-visible {
+  outline: none;
 }
 
 .lnl-node-live-state {
@@ -715,11 +754,6 @@ function openPingDialog() {
 .node-card.is-offline .lnl-node-live-state {
   background: color-mix(in srgb, var(--destructive) 10%, transparent);
   color: var(--destructive);
-}
-
-.lnl-node-flow {
-  display: grid;
-  gap: 10px;
 }
 
 .lnl-node-resource-frame,
@@ -753,7 +787,7 @@ function openPingDialog() {
 .lnl-node-section-head small,
 .lnl-node-quality-head small {
   color: var(--muted-foreground);
-  font: 600 9px/1.2 var(--font-mono);
+  font: 600 9.5px/1.2 var(--font-mono);
   letter-spacing: 0.04em;
 }
 
@@ -914,6 +948,7 @@ function openPingDialog() {
   stroke-linecap: round;
   transition:
     stroke-dashoffset 520ms var(--lnl-ease-emphasis),
+    stroke 260ms var(--lnl-ease-out),
     stroke-opacity 180ms ease;
 }
 
@@ -1184,8 +1219,9 @@ function openPingDialog() {
   transform: scale(0.985);
 }
 
-.node-card:active:not(:has(button:active)) {
+.node-card:active:not(:has(button:active, a:active)) {
   transform: scale(0.992);
+  transition-duration: 110ms;
 }
 
 .lnl-node-quality button > span {
@@ -1352,5 +1388,11 @@ html.dark .lnl-node-network-frame {
 
 html.dark .lnl-node-gauge-value {
   filter: drop-shadow(0 0 4px color-mix(in srgb, var(--lnl-gauge-color) 30%, transparent));
+}
+
+@media (pointer: coarse), (max-width: 1024px) {
+  html.dark .lnl-node-gauge-value {
+    filter: none;
+  }
 }
 </style>

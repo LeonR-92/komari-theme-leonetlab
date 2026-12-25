@@ -1,4 +1,5 @@
 import dayjs from 'dayjs'
+import { isRegionMatch } from './regionHelper.ts'
 
 /** 字节单位常量 */
 const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'] as const
@@ -543,4 +544,5 @@ export function isNodeMatchSearch(node: SearchableNodeFields, query: string): bo
     node.remark,
     node.public_remark,
   ].some(field => typeof field === 'string' && field.toLowerCase().includes(keyword))
+  || (typeof node.region === 'string' && node.region.trim().length > 0 && isRegionMatch(node.region, keyword))
 }

@@ -130,6 +130,62 @@ html.lnl-shell-morphing .lnl-node-gauge-value {
   filter: none !important;
 }
 
+html.lnl-theme-transitioning .lnl-header-state i,
+html.lnl-shell-morphing .lnl-header-state i,
+html.lnl-theme-transitioning .animate-pulse,
+html.lnl-shell-morphing .animate-pulse {
+  animation: none !important;
+}
+
+@media (pointer: coarse), (max-width: 1024px) {
+  html.lnl-shell-morphing::view-transition-old(root),
+  html.lnl-shell-morphing::view-transition-new(root),
+  html.lnl-shell-morphing::view-transition-group(lnl-brand-mark),
+  html.lnl-shell-morphing::view-transition-group(lnl-detail-header),
+  html.lnl-shell-morphing::view-transition-group(lnl-globe-stage),
+  html.lnl-shell-morphing::view-transition-group(lnl-summary-strip),
+  html.lnl-shell-morphing::view-transition-group(lnl-node-toolbar),
+  html.lnl-shell-morphing::view-transition-group(lnl-appearance-panel),
+  html.lnl-shell-morphing::view-transition-group(lnl-node-card-0),
+  html.lnl-shell-morphing::view-transition-group(lnl-node-card-1),
+  html.lnl-shell-morphing::view-transition-group(lnl-node-card-2),
+  html.lnl-shell-morphing::view-transition-group(lnl-node-card-3),
+  html.lnl-shell-morphing::view-transition-group(lnl-node-row-0),
+  html.lnl-shell-morphing::view-transition-group(lnl-node-row-1),
+  html.lnl-shell-morphing::view-transition-group(lnl-node-row-2),
+  html.lnl-shell-morphing::view-transition-group(lnl-node-row-3),
+  html.lnl-shell-morphing::view-transition-old(lnl-summary-strip),
+  html.lnl-shell-morphing::view-transition-new(lnl-summary-strip),
+  html.lnl-shell-morphing::view-transition-old(lnl-node-toolbar),
+  html.lnl-shell-morphing::view-transition-new(lnl-node-toolbar),
+  html.lnl-shell-morphing::view-transition-old(lnl-globe-stage),
+  html.lnl-shell-morphing::view-transition-new(lnl-globe-stage),
+  html.lnl-shell-morphing::view-transition-old(lnl-brand-mark),
+  html.lnl-shell-morphing::view-transition-new(lnl-brand-mark),
+  html.lnl-shell-morphing::view-transition-old(lnl-detail-header),
+  html.lnl-shell-morphing::view-transition-new(lnl-detail-header),
+  html.lnl-shell-morphing::view-transition-old(lnl-appearance-panel),
+  html.lnl-shell-morphing::view-transition-new(lnl-appearance-panel),
+  html.lnl-shell-morphing::view-transition-old(lnl-node-card-0),
+  html.lnl-shell-morphing::view-transition-new(lnl-node-card-0),
+  html.lnl-shell-morphing::view-transition-old(lnl-node-card-1),
+  html.lnl-shell-morphing::view-transition-new(lnl-node-card-1),
+  html.lnl-shell-morphing::view-transition-old(lnl-node-card-2),
+  html.lnl-shell-morphing::view-transition-new(lnl-node-card-2),
+  html.lnl-shell-morphing::view-transition-old(lnl-node-card-3),
+  html.lnl-shell-morphing::view-transition-new(lnl-node-card-3),
+  html.lnl-shell-morphing::view-transition-old(lnl-node-row-0),
+  html.lnl-shell-morphing::view-transition-new(lnl-node-row-0),
+  html.lnl-shell-morphing::view-transition-old(lnl-node-row-1),
+  html.lnl-shell-morphing::view-transition-new(lnl-node-row-1),
+  html.lnl-shell-morphing::view-transition-old(lnl-node-row-2),
+  html.lnl-shell-morphing::view-transition-new(lnl-node-row-2),
+  html.lnl-shell-morphing::view-transition-old(lnl-node-row-3),
+  html.lnl-shell-morphing::view-transition-new(lnl-node-row-3) {
+    animation-duration: 440ms;
+  }
+}
+
 @keyframes lnl-theme-reveal {
   from {
     clip-path: circle(0 at var(--theme-x, 100%) var(--theme-y, 0%));
@@ -423,6 +479,8 @@ html.lnl-shell-morphing::view-transition-new(lnl-node-row-14),
 html.lnl-shell-morphing::view-transition-new(lnl-node-row-15) {
   height: 100%;
   border-radius: 10px;
+  object-fit: cover;
+  object-position: top left;
   overflow: clip;
 }
 
@@ -434,15 +492,6 @@ html.lnl-shell-morphing::view-transition-new(lnl-appearance-panel) {
   border-radius: 14px;
   object-fit: cover;
   object-position: top left;
-  overflow: clip;
-}
-
-html.lnl-shell-morphing::view-transition-old(lnl-summary-strip),
-html.lnl-shell-morphing::view-transition-new(lnl-summary-strip),
-html.lnl-shell-morphing::view-transition-old(lnl-node-toolbar),
-html.lnl-shell-morphing::view-transition-new(lnl-node-toolbar) {
-  height: 100%;
-  border-radius: 14px;
   overflow: clip;
 }
 
@@ -606,7 +655,7 @@ html.lnl-shell-morphing body *::after {
   --lnl-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --lnl-ease-emphasis: cubic-bezier(0.16, 1, 0.3, 1);
   --lnl-ease-in: cubic-bezier(0.4, 0, 1, 1);
-  --lnl-ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
+  --lnl-ease-spring: cubic-bezier(0.3, 1.14, 0.56, 1);
   --lnl-ease-shell-morph: cubic-bezier(0.32, 0.04, 0.12, 1);
   --lnl-z-header: 40;
   --lnl-z-visitor: 42;
@@ -693,7 +742,7 @@ html.lnl-shell-morphing body *::after {
   --accent-foreground: oklch(0.22 0.04 196);
   --chart-1: oklch(0.56 0.11 196);
   --chart-2: oklch(0.62 0.1 222);
-  --lnl-green: #147f87;
+  --lnl-green: #0f7078;
   --lnl-cyan: #347fa5;
   --lnl-line: rgba(35, 82, 88, 0.21);
   --lnl-line-strong: rgba(35, 82, 88, 0.32);
@@ -807,7 +856,7 @@ html.lnl-shell-morphing body *::after {
   --accent-foreground: oklch(0.24 0.045 76);
   --chart-1: oklch(0.58 0.14 76);
   --chart-2: oklch(0.58 0.105 52);
-  --lnl-green: #9a6515;
+  --lnl-green: #8b590f;
   --lnl-cyan: #8b7045;
   --lnl-line: rgba(91, 70, 38, 0.21);
   --lnl-line-strong: rgba(91, 70, 38, 0.32);
@@ -1130,6 +1179,8 @@ html {
   scrollbar-color: color-mix(in srgb, var(--lnl-green) 42%, transparent) transparent;
   scrollbar-width: thin;
   scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 body {
   min-width: 320px;
@@ -1289,12 +1340,23 @@ a {
   border-bottom: 1px solid transparent;
   transition:
     background-color 260ms var(--lnl-ease-out),
-    border-color 260ms var(--lnl-ease-out);
+    border-color 260ms var(--lnl-ease-out),
+    box-shadow 260ms var(--lnl-ease-out);
 }
 .lnl-header.is-scrolled {
   border-color: var(--lnl-line);
   background: color-mix(in srgb, var(--background) 84%, transparent);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 6%);
   backdrop-filter: blur(18px) saturate(120%);
+}
+@media (pointer: coarse), (max-width: 1024px) {
+  .lnl-header.is-scrolled {
+    background: color-mix(in srgb, var(--background) 90%, transparent);
+    backdrop-filter: blur(10px) saturate(115%);
+  }
+}
+html.dark .lnl-header.is-scrolled {
+  box-shadow: 0 10px 28px rgb(0 0 0 / 28%);
 }
 .lnl-header-inner {
   min-height: 72px;
@@ -1362,8 +1424,8 @@ a {
 .lnl-identity-copy small,
 .lnl-header-state {
   color: var(--muted-foreground);
-  font: 9px/1.3 var(--font-mono);
-  letter-spacing: 0.13em;
+  font: 10px/1.3 var(--font-mono);
+  letter-spacing: 0.12em;
 }
 .lnl-header-state {
   display: flex;
@@ -1429,12 +1491,22 @@ a {
   transition:
     color 0.2s ease,
     border-color 0.2s ease,
-    background-color 0.2s ease;
+    background-color 0.2s ease,
+    transform 120ms var(--lnl-ease-out);
 }
-.lnl-header-actions button:hover {
-  border-color: var(--lnl-line);
-  background: var(--lnl-surface);
-  color: var(--lnl-green);
+.lnl-header-actions button:active {
+  transform: scale(0.95);
+}
+.lnl-header-actions button:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--lnl-green) 52%, transparent);
+  outline-offset: 2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .lnl-header-actions button:hover {
+    border-color: var(--lnl-line);
+    background: var(--lnl-surface);
+    color: var(--lnl-green);
+  }
 }
 
 .lnl-dashboard-head {
@@ -1515,8 +1587,8 @@ a {
 }
 .lnl-dashboard-status dt {
   color: var(--muted-foreground);
-  font: 9px var(--font-mono);
-  letter-spacing: 0.14em;
+  font: 9.5px var(--font-mono);
+  letter-spacing: 0.13em;
 }
 .lnl-dashboard-status dd {
   margin: 8px 0 0;
@@ -1556,7 +1628,7 @@ a {
 .lnl-dashboard-status-aux small {
   flex: none;
   color: var(--muted-foreground);
-  font: 9px/1 var(--font-mono);
+  font: 9.5px/1 var(--font-mono);
 }
 .lnl-dashboard-status-aux.is-urgent dt,
 .lnl-dashboard-status-aux.is-urgent .lnl-dashboard-status-value {
@@ -1588,9 +1660,12 @@ a {
 }
 .home-view .node-info {
   gap: 22px;
+  scroll-margin-top: calc(var(--lnl-safe-top, 0px) + 88px);
 }
 .home-view [data-slot='card'],
 .node-card {
+  contain: layout style;
+  isolation: isolate;
   border: 1px solid color-mix(in srgb, var(--lnl-line) 92%, var(--foreground) 8%);
   border-radius: var(--lnl-radius-card);
   background: color-mix(in srgb, var(--background) 95%, var(--lnl-surface));
@@ -1598,10 +1673,6 @@ a {
 }
 .node-card.is-offline {
   border-color: var(--lnl-offline-border);
-}
-.node-card {
-  contain: layout style;
-  isolation: isolate;
 }
 .node-card::before {
   content: none;
@@ -1658,8 +1729,8 @@ a {
 .node-info [role='tab'][data-state='active'] {
   color: var(--lnl-green) !important;
 }
-.node-info button {
-  border-radius: var(--lnl-radius-control) !important;
+:where(.node-info button) {
+  border-radius: var(--lnl-radius-control);
 }
 .lnl-summary .group.h-full {
   position: relative;
@@ -1888,8 +1959,8 @@ a {
   align-items: center;
   gap: 18px;
   color: var(--lnl-green);
-  font: 9px var(--font-mono);
-  letter-spacing: 0.14em;
+  font: 10px var(--font-mono);
+  letter-spacing: 0.13em;
 }
 .lnl-footer-rule i {
   height: 1px;
@@ -1957,13 +2028,26 @@ a {
   }
   .lnl-header-inner {
     min-height: 64px;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 12px;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 8px;
     padding: 10px max(16px, var(--lnl-safe-right)) 10px max(16px, var(--lnl-safe-left));
   }
-  .lnl-header-state-wrap,
-  .lnl-header-state {
+  .lnl-header-state-label {
     display: none;
+  }
+  .lnl-header-state-btn {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    justify-content: center;
+    border: 1px solid var(--lnl-line);
+    background: var(--lnl-surface);
+  }
+  @media (pointer: coarse) {
+    .lnl-header-state-btn {
+      width: 44px;
+      height: 44px;
+    }
   }
   .lnl-identity-copy small {
     display: none;
@@ -2040,7 +2124,7 @@ a {
     font-size: 11px;
   }
   .lnl-dashboard-status-aux small {
-    font-size: 7px;
+    font-size: 9.5px;
   }
   .lnl-footer-meta {
     align-items: flex-start;
@@ -2168,7 +2252,7 @@ a {
   to {
     opacity: 1;
     translate: -50% -50%;
-    transform: scale(1);
+    transform: none;
   }
 }
 
@@ -2187,7 +2271,7 @@ a {
   from {
     opacity: 1;
     translate: -50% -50%;
-    transform: scale(1);
+    transform: none;
   }
   to {
     opacity: 0;
@@ -2225,6 +2309,12 @@ a {
     height: 44px;
     top: 4px;
     right: 4px;
+  }
+}
+
+@media (min-width: 641px) and (pointer: coarse) {
+  .lnl-ping-dialog > button[aria-label='关闭'] {
+    top: 12px;
   }
 }
 

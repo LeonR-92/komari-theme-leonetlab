@@ -6,6 +6,10 @@ const appStore = useAppStore()
 const buildVersion = __BUILD_VERSION__
 const versionInfo = computed(() => appStore.serverVersion ?? { version: '', hash: '' })
 
+function openShortcutHelp() {
+  window.dispatchEvent(new CustomEvent('komari-observatory:open-shortcuts'))
+}
+
 onMounted(() => {
   void appStore.loadServerVersion()
 })
@@ -27,6 +31,14 @@ onMounted(() => {
 
       <div class="ed-footer-meta">
         <span>Theme v{{ buildVersion }} · Editorial Shell</span>
+        <button
+          type="button"
+          class="ed-footer-link inline-flex items-center gap-1 bg-transparent border-0 p-0 cursor-pointer"
+          @click="openShortcutHelp"
+        >
+          <kbd class="rounded border border-[color:var(--ed-line-strong)] px-1 py-px font-mono text-[10px] leading-none">?</kbd>
+          <span>快捷键</span>
+        </button>
         <a
           href="https://github.com/LeonR-92/komari-theme-leonetlab"
           target="_blank"

@@ -372,7 +372,7 @@ const useNodesStore = defineStore('nodes', () => {
       const weightDiff = (a.weight ?? 0) - (b.weight ?? 0)
       if (weightDiff !== 0)
         return weightDiff
-      return a.name.localeCompare(b.name, 'zh-CN', { numeric: true, sensitivity: 'base' })
+      return (a.name ?? '').localeCompare(b.name ?? '', 'zh-CN', { numeric: true, sensitivity: 'base' })
     })
   }
 
@@ -394,7 +394,7 @@ const useNodesStore = defineStore('nodes', () => {
         return
 
       const node = nextNodes[index]
-      if (!node)
+      if (!node || !status || typeof status !== 'object')
         return
 
       nextNodes[index] = updateNodeStatus(node, extractStatusData(status))
@@ -414,6 +414,7 @@ const useNodesStore = defineStore('nodes', () => {
           load: 0,
           load5: 0,
           load15: 0,
+          ping: undefined,
         }
         hasChanges = true
       }

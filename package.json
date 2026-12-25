@@ -1,14 +1,14 @@
 {
   "name": "komari-theme-leonetlab",
   "type": "module",
-  "version": "1.7.1",
-  "themeVersion": "1.7.1",
-  "description": "A dual-shell responsive observatory theme for Komari featuring Observatory & Warm Paper Editorial UIs, Google Sans Flex typography, an interactive COBE globe, live GPU and traffic ledger telemetry, adaptive Ping analytics, and site-owned PWA identity.",
+  "version": "1.7.2",
+  "themeVersion": "1.7.2",
+  "description": "Komari Monitor theme with two switchable styles (Observatory & Editorial), 3D globe, GPU & traffic ledger, and Ping charts.",
   "author": {
     "name": "LeoNetLab",
     "url": "https://github.com/LeonR-92"
   },
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "engines": {
     "node": "^20.19.0 || >=22.12.0"
   },

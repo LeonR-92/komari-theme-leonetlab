@@ -9,6 +9,7 @@ import {
   PALETTE_THEME_COLORS,
   useAppStore,
 } from '@/stores/app'
+import { isMobileLike } from '@/utils/mobilePerf'
 
 export interface ThemeOrigin {
   x: number
@@ -170,13 +171,14 @@ function collectVisibleNodeVtSlots(): CapturedNodeVtSlots | null {
   if (candidates.length === 0)
     return null
 
-  const viewportTop = -240
-  const viewportBottom = window.innerHeight + 360
+  const viewportTop = isMobileLike ? 0 : -240
+  const viewportBottom = isMobileLike ? window.innerHeight : window.innerHeight + 360
+  const maxSlots = isMobileLike ? 4 : MAX_VT_NODE_SLOTS
   const nearViewport = candidates.filter((el) => {
     const rect = el.getBoundingClientRect()
     return rect.bottom >= viewportTop && rect.top <= viewportBottom
   })
-  const selected = (nearViewport.length > 0 ? nearViewport : candidates).slice(0, MAX_VT_NODE_SLOTS)
+  const selected = (nearViewport.length > 0 ? nearViewport : candidates).slice(0, maxSlots)
 
   const slotsByUuid = new Map<string, number>()
   selected.forEach((element) => {
@@ -472,7 +474,8 @@ export function useAppearanceController() {
         void transition.ready.then(() => {
           if (run !== transitionRun || !themeTransitionActive.value)
             return
-          armFallbackTimer((isShellMorph ? SHELL_MORPH_DURATION_MS : THEME_REVEAL_DURATION_MS) + 520)
+          const morphDuration = isMobileLike ? 440 : SHELL_MORPH_DURATION_MS
+          armFallbackTimer((isShellMorph ? morphDuration : THEME_REVEAL_DURATION_MS) + 520)
         }, () => {})
         void transition.finished.then(
           () => finishThemeTransition(run),
@@ -495,7 +498,7 @@ export function useAppearanceController() {
   function handleThemeWipeAnimationEnd(event: AnimationEvent) {
     if (!(event.target instanceof HTMLElement) || event.target !== event.currentTarget || Number(event.target.dataset.themeRun) !== transitionRun)
       return
-    if (event.animationName === 'lnl-theme-fallback-reveal') {
+    if (event.animationName.startsWith('lnl-theme-fallback-reveal')) {
       if (themeCommitTimer !== null) {
         window.clearTimeout(themeCommitTimer)
         transitionTimers.delete(themeCommitTimer)
@@ -506,7 +509,7 @@ export function useAppearanceController() {
       void commitFallbackRun(transitionRun, switchingShell)
       return
     }
-    if (event.animationName === 'lnl-theme-fallback-settle')
+    if (event.animationName.startsWith('lnl-theme-fallback-settle'))
       finishThemeTransition()
   }
 

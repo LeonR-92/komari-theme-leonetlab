@@ -3,6 +3,7 @@ import { useDocumentVisibility } from '@vueuse/core'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useMotionPreference } from '@/composables/useMotionPreference'
 import { useAppStore } from '@/stores/app'
+import { isMobileLike } from '@/utils/mobilePerf'
 
 interface NavigatorWithConnection extends Navigator {
   connection?: { saveData?: boolean }
@@ -66,6 +67,7 @@ const showMediaBackground = computed(() =>
 
 const showDefaultBackground = computed(() => !hasCustomBackground.value && !appStore.isEditorial)
 const defaultBackgroundPaused = computed(() => props.paused
+  || isMobileLike
   || motionReduced.value
   || saveData
   || themeTransitioning.value

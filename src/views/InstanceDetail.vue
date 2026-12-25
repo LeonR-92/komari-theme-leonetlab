@@ -1,20 +1,25 @@
 <script setup lang="ts">
 import type { CurrencyCode } from '@/utils/financeHelper'
 import { Icon } from '@iconify/vue'
-import { computed, defineAsyncComponent, onBeforeMount, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeMount, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { toast } from 'vue-sonner'
 import DetailChartSkeleton from '@/components/DetailChartSkeleton.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { CardX } from '@/components/ui/card-x'
 import { DataTooltip } from '@/components/ui/data-tooltip'
 import { Empty } from '@/components/ui/empty'
+import { useAnnouncer } from '@/composables/useAnnouncer'
 import { useBackgroundSurface } from '@/composables/useBackgroundSurface'
+import { isEditableElement, isOverlayBlockingShortcuts, useFilteredNodes } from '@/composables/useFilteredNodes'
 import { useFinanceRates } from '@/composables/useFinanceRates'
 import { useMotionPreference } from '@/composables/useMotionPreference'
 import { useAppStore } from '@/stores/app'
 import { useNodesStore } from '@/stores/nodes'
 import * as financeHelper from '@/utils/financeHelper'
+import { getCountryCodeFromRegion } from '@/utils/geoHelper'
+import { parseNodeGroups } from '@/utils/groupHelper'
 import {
   computeTrafficBurnForecast,
   computeTrafficCycleProgress,
@@ -49,11 +54,22 @@ const router = useRouter()
 
 const appStore = useAppStore()
 const minuteClock = useVisibleMinuteClock()
+const { announce } = useAnnouncer()
 const { pickSurfaceClass } = useBackgroundSurface()
 const { motionReduced } = useMotionPreference()
 const nodesStore = useNodesStore()
+const { filteredNodes } = useFilteredNodes()
 const { rates: exchangeRates, ensureFinanceRates } = useFinanceRates()
 const financeBaseCurrency = ref<CurrencyCode>(financeHelper.getStoredFinanceCurrency(appStore.nodeCardCurrency))
+
+const switcherOpen = ref(false)
+const switcherQuery = ref('')
+const switcherActiveIndex = ref(0)
+const switcherRootRef = ref<HTMLElement | null>(null)
+const switcherTriggerRef = ref<HTMLButtonElement | null>(null)
+const switcherInputRef = ref<HTMLInputElement | null>(null)
+const linkCopied = ref(false)
+let linkCopiedTimer: number | null = null
 
 watch(() => appStore.nodeCardCurrency, (nextCurrency) => {
   if (!financeHelper.hasStoredFinanceCurrency())
@@ -70,21 +86,151 @@ const nodeUuid = computed(() => {
   return Array.isArray(id) ? (id[0] ?? '') : (id ?? '')
 })
 const data = computed(() => nodesStore.nodesByUuid.get(nodeUuid.value))
-const nodeIndex = computed(() => nodesStore.nodes.findIndex(item => item.uuid === nodeUuid.value))
-const prevNode = computed(() => nodeIndex.value > 0 ? nodesStore.nodes[nodeIndex.value - 1] : null)
-const nextNode = computed(() => nodeIndex.value >= 0 && nodeIndex.value < nodesStore.nodes.length - 1 ? nodesStore.nodes[nodeIndex.value + 1] : null)
+const navNodeList = computed(() => filteredNodes.value.some(item => item.uuid === nodeUuid.value) ? filteredNodes.value : nodesStore.nodes)
+const nodeIndex = computed(() => navNodeList.value.findIndex(item => item.uuid === nodeUuid.value))
+const prevNode = computed(() => nodeIndex.value > 0 ? navNodeList.value[nodeIndex.value - 1] : null)
+const nextNode = computed(() => nodeIndex.value >= 0 && nodeIndex.value < navNodeList.value.length - 1 ? navNodeList.value[nodeIndex.value + 1] : null)
+
+const switcherMatches = computed(() => {
+  const kw = switcherQuery.value.trim().toLowerCase()
+  if (!kw)
+    return navNodeList.value
+  return navNodeList.value.filter(item =>
+    item.name.toLowerCase().includes(kw)
+    || (item.region ?? '').toLowerCase().includes(kw)
+    || getRegionDisplayName(item.region ?? '').toLowerCase().includes(kw),
+  )
+})
+
+watch(switcherQuery, () => {
+  switcherActiveIndex.value = 0
+})
+
+function openSwitcher() {
+  switcherOpen.value = true
+  switcherQuery.value = ''
+  switcherActiveIndex.value = Math.max(0, nodeIndex.value)
+  void nextTick(() => {
+    switcherInputRef.value?.focus({ preventScroll: true })
+  })
+}
+
+function closeSwitcher(returnFocus = false) {
+  if (!switcherOpen.value)
+    return
+  switcherOpen.value = false
+  switcherQuery.value = ''
+  if (returnFocus) {
+    void nextTick(() => {
+      switcherTriggerRef.value?.focus({ preventScroll: true })
+    })
+  }
+}
+
+function toggleSwitcher() {
+  if (switcherOpen.value)
+    closeSwitcher(true)
+  else
+    openSwitcher()
+}
+
+function handleSwitcherKeydown(event: KeyboardEvent) {
+  const list = switcherMatches.value
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    closeSwitcher(true)
+    return
+  }
+  if (!list.length)
+    return
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    switcherActiveIndex.value = (switcherActiveIndex.value + 1) % list.length
+  }
+  else if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    switcherActiveIndex.value = (switcherActiveIndex.value - 1 + list.length) % list.length
+  }
+  else if (event.key === 'Enter') {
+    event.preventDefault()
+    const target = list[switcherActiveIndex.value] ?? list[0]
+    if (target) {
+      closeSwitcher(false)
+      goToAdjacentNode(target.uuid)
+    }
+  }
+}
+
+function handleSwitcherPointerDown(event: PointerEvent) {
+  if (!switcherOpen.value)
+    return
+  const target = event.target as Node | null
+  if (target && switcherRootRef.value && !switcherRootRef.value.contains(target))
+    closeSwitcher(false)
+}
 
 function goToAdjacentNode(targetUuid?: string | null) {
   if (!targetUuid)
     return
+  closeSwitcher(false)
   void router.push({ name: 'instance-detail', params: { id: targetUuid } })
+}
+
+async function copyNodeLink(event: MouseEvent) {
+  const node = data.value
+  if (!node)
+    return
+  const isDiagnostic = event.shiftKey
+  const url = window.location.href
+  const text = isDiagnostic
+    ? [
+        `节点：${node.name}`,
+        `地区：${getRegionDisplayName(node.region ?? '') || '-'}`,
+        `状态：${node.online ? '在线' : '离线'}`,
+        `CPU：${(node.cpu ?? 0).toFixed(1)}%`,
+        `内存：${formatBytesWithConfig(node.ram ?? 0, appStore.byteDecimals)} / ${formatBytesWithConfig(node.mem_total ?? 0, appStore.byteDecimals)}`,
+        `磁盘：${formatBytesWithConfig(node.disk ?? 0, appStore.byteDecimals)} / ${formatBytesWithConfig(node.disk_total ?? 0, appStore.byteDecimals)}`,
+        `运行时间：${formatUptimeWithFormat(node.uptime ?? 0, 'minute')}`,
+        `链接：${url}`,
+      ].join('\n')
+    : url
+  try {
+    await navigator.clipboard.writeText(text)
+    linkCopied.value = true
+    const msg = isDiagnostic ? '已复制节点诊断摘要' : '已复制节点链接'
+    toast.success(msg)
+    announce(msg)
+    if (linkCopiedTimer !== null)
+      window.clearTimeout(linkCopiedTimer)
+    linkCopiedTimer = window.setTimeout(() => {
+      linkCopiedTimer = null
+      linkCopied.value = false
+    }, 1800)
+  }
+  catch {
+    toast.error('复制失败，请手动复制地址栏链接')
+  }
 }
 
 function handleDetailKeydown(event: KeyboardEvent) {
   if (appStore.isEditorial || event.ctrlKey || event.metaKey || event.altKey)
     return
-  const target = event.target instanceof HTMLElement ? event.target : null
-  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable))
+  if (isEditableElement(event.target))
+    return
+  if (event.key === 'k' || event.key === 'K') {
+    if (switcherOpen.value) {
+      event.preventDefault()
+      closeSwitcher(true)
+      return
+    }
+    if (isOverlayBlockingShortcuts() || navNodeList.value.length <= 1)
+      return
+    event.preventDefault()
+    openSwitcher()
+    return
+  }
+  if (isOverlayBlockingShortcuts())
     return
   if (event.key === '[' && prevNode.value) {
     event.preventDefault()
@@ -100,10 +246,16 @@ onMounted(() => {
   financeBaseCurrency.value = financeHelper.getStoredFinanceCurrency(appStore.nodeCardCurrency)
   void ensureFinanceRates()
   window.addEventListener('keydown', handleDetailKeydown)
+  document.addEventListener('pointerdown', handleSwitcherPointerDown, true)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleDetailKeydown)
+  document.removeEventListener('pointerdown', handleSwitcherPointerDown, true)
+  if (linkCopiedTimer !== null) {
+    window.clearTimeout(linkCopiedTimer)
+    linkCopiedTimer = null
+  }
 })
 
 const formatBytes = (bytes: number) => formatBytesWithConfig(bytes, appStore.byteDecimals)
@@ -296,21 +448,49 @@ const metricCards = computed<MetricCard[]>(() => {
 
 const liveGpuDetails = computed(() => data.value?.gpu_detailed_info ?? [])
 const liveGpuCount = computed(() => (data.value?.gpu_count && data.value.gpu_count > 0) ? data.value.gpu_count : liveGpuDetails.value.length)
+const nodeGroups = computed(() => parseNodeGroups(data.value?.group ?? ''))
 const nodeTags = computed(() => data.value ? parseTags(data.value.tags).map(tag => tag.text) : [])
 const nodeHasIpv4 = computed(() => data.value ? hasIPv4(data.value.ipv4) : false)
 const nodeHasIpv6 = computed(() => data.value ? hasIPv6(data.value.ipv6) : false)
 
+async function navigateToHomeToolbar() {
+  await router.push('/')
+  await nextTick()
+  window.setTimeout(() => {
+    document.querySelector<HTMLElement>('[data-vt="node-toolbar"]')?.scrollIntoView({
+      behavior: motionReduced.value ? 'auto' : 'smooth',
+      block: 'start',
+    })
+  }, 60)
+}
+
 function filterByGroup(groupName: string) {
-  const firstGroup = groupName.split(';').map(item => item.trim()).find(Boolean)
-  if (!firstGroup)
+  const trimmed = groupName.trim()
+  if (!trimmed)
     return
-  appStore.nodeSelectedGroup = firstGroup
-  void router.push('/')
+  appStore.resetNodeFilters()
+  appStore.nodeSelectedGroup = trimmed
+  void navigateToHomeToolbar()
+}
+
+function filterByRegion(region: string) {
+  const code = getCountryCodeFromRegion(region) || region.trim()
+  if (!code)
+    return
+  appStore.resetNodeFilters()
+  appStore.nodeSelectedGroup = 'all'
+  appStore.nodeRegionFilter = code
+  void navigateToHomeToolbar()
 }
 
 function filterByTag(tag: string) {
-  appStore.nodeTagFilter = tag
-  void router.push('/')
+  const trimmed = tag.trim()
+  if (!trimmed)
+    return
+  appStore.resetNodeFilters()
+  appStore.nodeSelectedGroup = 'all'
+  appStore.nodeTagFilter = trimmed
+  void navigateToHomeToolbar()
 }
 
 const hardwareInfo = computed<InfoItem[]>(() => [
@@ -465,35 +645,111 @@ const publicRemarkText = computed(() => data.value?.public_remark?.trim() ?? '')
           <Badge v-if="data.auto_renewal" variant="outline" class="shrink-0 border-emerald-500/35 bg-emerald-500/8 text-emerald-700 dark:text-emerald-300">
             自动续费
           </Badge>
-          <div v-if="prevNode || nextNode" class="ml-auto flex shrink-0 items-center gap-1">
+          <div class="ml-auto flex shrink-0 items-center gap-1">
             <Button
-              variant="ghost" size="icon-sm" class="bg-background/50 hover:bg-background"
-              :disabled="!prevNode" :aria-label="prevNode ? `上一节点：${prevNode.name}` : '无上一节点'"
-              :title="prevNode ? `${prevNode.name} ([)` : '无上一节点'"
-              @click="goToAdjacentNode(prevNode?.uuid)"
+              variant="ghost" size="icon-sm" class="lnl-detail-nav-btn bg-background/50 hover:bg-background"
+              :aria-label="linkCopied ? '已复制节点链接' : '复制节点链接（按住 Shift 复制诊断摘要）'"
+              :title="linkCopied ? '已复制' : '复制链接（Shift+点击复制诊断摘要）'"
+              @click="copyNodeLink"
             >
-              <Icon icon="tabler:chevron-left" :width="16" :height="16" />
+              <Icon :icon="linkCopied ? 'tabler:check' : 'tabler:copy'" :width="15" :height="15" />
             </Button>
-            <Button
-              variant="ghost" size="icon-sm" class="bg-background/50 hover:bg-background"
-              :disabled="!nextNode" :aria-label="nextNode ? `下一节点：${nextNode.name}` : '无下一节点'"
-              :title="nextNode ? `${nextNode.name} (])` : '无下一节点'"
-              @click="goToAdjacentNode(nextNode?.uuid)"
-            >
-              <Icon icon="tabler:chevron-right" :width="16" :height="16" />
-            </Button>
+            <div v-if="prevNode || nextNode" ref="switcherRootRef" class="relative flex items-center gap-1">
+              <Button
+                variant="ghost" size="icon-sm" class="lnl-detail-nav-btn bg-background/50 hover:bg-background"
+                :disabled="!prevNode" :aria-label="prevNode ? `上一节点：${prevNode.name}` : '无上一节点'"
+                :title="prevNode ? `${prevNode.name} ([)` : '无上一节点'"
+                @click="goToAdjacentNode(prevNode?.uuid)"
+              >
+                <Icon icon="tabler:chevron-left" :width="16" :height="16" />
+              </Button>
+              <button
+                ref="switcherTriggerRef"
+                type="button"
+                class="lnl-detail-switcher-pill tabular-nums"
+                :aria-expanded="switcherOpen"
+                aria-controls="lnl-node-switcher"
+                title="快速切换节点 (k)"
+                @click="toggleSwitcher"
+              >
+                {{ nodeIndex + 1 }} / {{ navNodeList.length }}
+              </button>
+              <Button
+                variant="ghost" size="icon-sm" class="lnl-detail-nav-btn bg-background/50 hover:bg-background"
+                :disabled="!nextNode" :aria-label="nextNode ? `下一节点：${nextNode.name}` : '无下一节点'"
+                :title="nextNode ? `${nextNode.name} (])` : '无下一节点'"
+                @click="goToAdjacentNode(nextNode?.uuid)"
+              >
+                <Icon icon="tabler:chevron-right" :width="16" :height="16" />
+              </Button>
+              <div
+                v-if="switcherOpen"
+                id="lnl-node-switcher"
+                class="lnl-node-switcher-popover"
+                role="dialog"
+                aria-label="快速切换节点"
+                @keydown="handleSwitcherKeydown"
+              >
+                <div class="lnl-node-switcher-search">
+                  <Icon icon="tabler:search" :width="13" :height="13" aria-hidden="true" />
+                  <input
+                    ref="switcherInputRef"
+                    v-model="switcherQuery"
+                    type="search"
+                    aria-label="快速切换节点"
+                    placeholder="搜索节点名称或地区..."
+                  >
+                </div>
+                <div class="lnl-node-switcher-list" role="listbox">
+                  <button
+                    v-for="(item, idx) in switcherMatches"
+                    :key="item.uuid"
+                    type="button"
+                    role="option"
+                    :aria-selected="item.uuid === nodeUuid"
+                    class="lnl-node-switcher-item"
+                    :class="{ 'is-active': idx === switcherActiveIndex, 'is-current': item.uuid === nodeUuid }"
+                    @mouseenter="switcherActiveIndex = idx"
+                    @click="goToAdjacentNode(item.uuid)"
+                  >
+                    <span class="size-1.5 rounded-full shrink-0" :class="item.online ? 'bg-emerald-500' : 'bg-red-500'" aria-hidden="true" />
+                    <span class="truncate flex-1 text-left">{{ item.name }}</span>
+                    <small class="shrink-0 opacity-65">{{ getRegionDisplayName(item.region ?? '') }}</small>
+                  </button>
+                  <div v-if="switcherMatches.length === 0" class="px-2.5 py-3 text-center text-[11px] text-muted-foreground">
+                    无匹配节点
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
-        <div class="lnl-detail-vitals px-4 flex flex-wrap items-center gap-1.5 text-[11px]">
+        <div class="lnl-detail-vitals px-4 flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
           <span class="lnl-vital-chip">Load {{ (data.load ?? 0).toFixed(2) }} / {{ (data.load5 ?? 0).toFixed(2) }} / {{ (data.load15 ?? 0).toFixed(2) }}</span>
           <span v-if="data.temp > 0" class="lnl-vital-chip">温度 {{ data.temp.toFixed(1) }} °C</span>
           <span class="lnl-vital-chip">TCP {{ data.connections ?? 0 }} · UDP {{ data.connections_udp ?? 0 }}</span>
           <span class="lnl-vital-chip">进程 {{ data.process ?? 0 }}</span>
           <span v-if="nodeHasIpv4" class="lnl-vital-chip is-accent">IPv4</span>
           <span v-if="nodeHasIpv6" class="lnl-vital-chip is-accent">IPv6</span>
-          <button v-if="data.group?.trim()" type="button" class="lnl-vital-chip is-clickable" @click="filterByGroup(data.group)">
-            分组：{{ data.group.split(';')[0] }}
+          <button
+            v-if="data.region?.trim()"
+            type="button"
+            class="lnl-vital-chip is-clickable gap-1"
+            :aria-label="`筛选地区：${getRegionDisplayName(data.region)}`"
+            @click="filterByRegion(data.region)"
+          >
+            <img :src="getRegionFlagUrl(data.region)" alt="" class="h-3 w-4 rounded-[2px] object-cover">
+            {{ getRegionDisplayName(data.region) }}
+          </button>
+          <button
+            v-for="(grp, gIdx) in nodeGroups"
+            :key="`${grp}-${gIdx}`"
+            type="button"
+            class="lnl-vital-chip is-clickable"
+            @click="filterByGroup(grp)"
+          >
+            分组：{{ grp }}
           </button>
           <button v-for="(tag, idx) in nodeTags" :key="`${tag}-${idx}`" type="button" class="lnl-vital-chip is-clickable" @click="filterByTag(tag)">
             #{{ tag }}
@@ -525,7 +781,7 @@ const publicRemarkText = computed(() => data.value?.public_remark?.trim() ?? '')
               </div>
               <div class="min-w-0 space-y-1">
                 <div
-                  class="flex min-w-0 items-baseline gap-1 truncate font-semibold leading-none"
+                  class="flex min-w-0 items-baseline gap-1 truncate font-semibold leading-none tabular-nums"
                   :class="item.valueClass"
                 >
                   <span class="truncate text-base sm:text-2xl">{{ item.value }}</span>
@@ -740,10 +996,108 @@ const publicRemarkText = computed(() => data.value?.public_remark?.trim() ?? '')
 }
 
 @media (pointer: coarse) {
-  .lnl-detail-back-btn {
+  .lnl-detail-back-btn,
+  .lnl-detail-nav-btn,
+  .lnl-detail-switcher-pill {
     min-width: 44px;
     min-height: 44px;
   }
+}
+
+.lnl-detail-switcher-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--lnl-line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--lnl-surface-inner) 86%, transparent);
+  color: var(--muted-foreground);
+  font: 600 11px/1 var(--font-num);
+  cursor: pointer;
+  transition:
+    color 140ms var(--lnl-ease-out),
+    border-color 140ms var(--lnl-ease-out),
+    background-color 140ms var(--lnl-ease-out);
+}
+
+.lnl-detail-switcher-pill:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--lnl-green) 52%, transparent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lnl-detail-switcher-pill:hover {
+    border-color: color-mix(in srgb, var(--lnl-green) 42%, var(--lnl-line));
+    color: var(--lnl-green);
+  }
+}
+
+.lnl-node-switcher-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: var(--lnl-z-dropdown, 105);
+  width: min(296px, calc(100vw - 24px));
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--lnl-green) 28%, var(--lnl-line));
+  border-radius: var(--lnl-radius-card);
+  background: var(--popover);
+  box-shadow: var(--lnl-shadow-card-hover);
+  color: var(--popover-foreground);
+}
+
+.lnl-node-switcher-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  border: 1px solid var(--lnl-line);
+  border-radius: var(--lnl-radius-control);
+  background: var(--lnl-surface-inner);
+  color: var(--muted-foreground);
+}
+
+.lnl-node-switcher-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 12px;
+}
+
+.lnl-node-switcher-list {
+  display: grid;
+  max-height: 240px;
+  gap: 2px;
+  overflow-y: auto;
+}
+
+.lnl-node-switcher-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.lnl-node-switcher-item.is-active {
+  background: color-mix(in srgb, var(--lnl-green) 11%, transparent);
+}
+
+.lnl-node-switcher-item.is-current {
+  color: var(--lnl-green);
+  font-weight: 600;
 }
 
 .lnl-detail.is-motion-reduced .lnl-detail-back-icon,

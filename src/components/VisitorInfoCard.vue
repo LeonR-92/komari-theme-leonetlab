@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { Icon } from '@iconify/vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { toast } from 'vue-sonner'
+import { useAnnouncer } from '@/composables/useAnnouncer'
 import { useMotionPreference } from '@/composables/useMotionPreference'
 import { useAppStore } from '@/stores/app'
 import { detectVisitorClient } from '@/utils/clientDetection'
@@ -12,6 +14,9 @@ const props = defineProps<{
 
 const appStore = useAppStore()
 const { motionReduced } = useMotionPreference()
+const { announce } = useAnnouncer()
+const ipCopied = ref(false)
+let ipCopiedTimer: number | null = null
 const VISITOR_PRESENTATION_SESSION_KEY = `komari-observatory:visitor-presentation:${__BUILD_VERSION__}`
 const VISITOR_GEO_CACHE_KEY = 'komari-observatory:visitor-geo:v1'
 
@@ -126,7 +131,28 @@ const flagSrc = computed(() => {
   return code ? `/images/flags/${code}.svg` : ''
 })
 const displayIp = computed(() => isExpanded.value ? ip.value : maskIpForCollapsedState(ip.value))
+const canCopyIp = computed(() => !loading.value && Boolean(ip.value) && ip.value !== '正在识别' && ip.value !== '识别失败')
 const greeting = computed(() => getTimeGreeting(new Date()))
+
+async function handleCopyVisitorIp() {
+  if (!canCopyIp.value)
+    return
+  try {
+    await navigator.clipboard.writeText(ip.value)
+    ipCopied.value = true
+    toast.success('已复制访客 IP')
+    announce('已复制访客 IP')
+    if (ipCopiedTimer !== null)
+      window.clearTimeout(ipCopiedTimer)
+    ipCopiedTimer = window.setTimeout(() => {
+      ipCopiedTimer = null
+      ipCopied.value = false
+    }, 1800)
+  }
+  catch {
+    toast.error('复制失败，请手动选中地址复制')
+  }
+}
 
 const visitorRows = computed<VisitorInfoRow[]>(() => [
   {
@@ -651,6 +677,10 @@ onUnmounted(() => {
   visitorGeoController = null
   presentationRun += 1
   clearPresentationTimer()
+  if (ipCopiedTimer !== null) {
+    window.clearTimeout(ipCopiedTimer)
+    ipCopiedTimer = null
+  }
   document.removeEventListener('visibilitychange', handleVisibilityChange)
   document.removeEventListener('keydown', handleDocumentKeydown)
 })
@@ -675,7 +705,7 @@ onUnmounted(() => {
       class="lnl-visitor-trigger"
       :class="{ 'is-expanded': isExpanded }"
       :aria-expanded="isExpanded"
-      :aria-label="isExpanded ? '收起访客网络信息' : '查看访客网络信息详情'"
+      :aria-label="isExpanded ? undefined : '查看访客网络信息详情'"
       @click="handleToggle"
     >
       <div class="lnl-visitor-expanded-layer" :aria-hidden="!isExpanded">
@@ -710,7 +740,9 @@ onUnmounted(() => {
               <div v-if="loading" class="h-2 w-15 animate-pulse motion-reduce:animate-none rounded-full bg-muted/70" />
               <template v-else>
                 <small>{{ item.label }}</small>
-                <p>{{ item.value }}</p>
+                <p :class="{ 'is-selectable': item.icon === 'tabler:brand-socket-io' && isExpanded }">
+                  {{ item.value }}
+                </p>
               </template>
             </div>
           </div>
@@ -726,9 +758,20 @@ onUnmounted(() => {
       </span>
       <span class="lnl-visitor-action" aria-hidden="true">
         {{ isExpanded ? '收起' : '详情' }}
-        <Icon :icon="isExpanded ? 'tabler:chevron-up' : 'tabler:chevron-down'" :width="13" :height="13" />
+        <Icon icon="tabler:chevron-down" :width="13" :height="13" class="lnl-visitor-chevron" :class="{ 'is-open': isExpanded }" />
       </span>
       <span v-if="presentationState === 'scanning'" class="lnl-visitor-scan-beam" aria-hidden="true" />
+    </button>
+    <button
+      v-if="isExpanded && !presentationActive && canCopyIp"
+      type="button"
+      class="lnl-visitor-copy-ip"
+      :aria-label="ipCopied ? '已复制访客 IP' : '复制访客 IP'"
+      :title="ipCopied ? '已复制' : '复制 IP'"
+      @click.stop="handleCopyVisitorIp"
+    >
+      <Icon :icon="ipCopied ? 'tabler:check' : 'tabler:copy'" :width="12" :height="12" aria-hidden="true" />
+      <span>{{ ipCopied ? '已复制' : '复制 IP' }}</span>
     </button>
   </aside>
 </template>
@@ -950,8 +993,12 @@ onUnmounted(() => {
   display: none;
   margin-bottom: 2px;
   color: var(--lnl-green);
-  font: 9px/1.1 var(--font-mono);
+  font: 10px/1.1 var(--font-mono);
   letter-spacing: 0.09em;
+}
+
+.lnl-visitor-row p.is-selectable {
+  user-select: text;
 }
 
 .lnl-visitor-row p {
@@ -1039,12 +1086,58 @@ onUnmounted(() => {
   padding-left: 10px;
   border-left: 1px solid var(--lnl-line);
   color: var(--lnl-green);
-  font: 9px/1 var(--font-mono);
+  font: 10px/1 var(--font-mono);
   letter-spacing: 0.08em;
   white-space: nowrap;
   transition:
     opacity 240ms ease,
     transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lnl-visitor-chevron {
+  transition: transform 220ms var(--lnl-ease-out);
+}
+
+.lnl-visitor-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.lnl-visitor-copy-ip {
+  position: absolute;
+  z-index: 3;
+  right: 14px;
+  bottom: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--lnl-green) 36%, var(--lnl-line));
+  border-radius: 999px;
+  background: var(--lnl-surface-raised, var(--background));
+  color: var(--lnl-green);
+  font: 500 10px/1 var(--font-sans);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    transform 120ms var(--lnl-ease-out);
+}
+
+.lnl-visitor-copy-ip:active {
+  transform: scale(0.95);
+}
+
+.lnl-visitor-copy-ip:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--lnl-green) 52%, transparent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lnl-visitor-copy-ip:hover {
+    background: color-mix(in srgb, var(--lnl-green) 12%, var(--lnl-surface-raised, var(--background)));
+    border-color: var(--lnl-green);
+  }
 }
 
 .lnl-visitor-action :deep(svg) {

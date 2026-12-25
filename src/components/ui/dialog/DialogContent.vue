@@ -49,7 +49,7 @@ const { motionReduced } = useMotionPreference()
       <DialogClose
         v-if="showClose"
         :class="cn(
-          'absolute right-3 top-3 inline-flex size-7 [@media(pointer:coarse)]:size-9 items-center justify-center rounded-sm text-muted-foreground transition-[color,background-color,transform] duration-150 hover:bg-accent hover:text-foreground active:scale-94 motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none',
+          'absolute right-3 top-3 inline-flex size-7 [@media(pointer:coarse)]:size-11 items-center justify-center rounded-sm text-muted-foreground transition-[color,background-color,transform] duration-150 hover:bg-accent hover:text-foreground active:scale-94 motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none',
           motionReduced && 'transition-none active:scale-100',
         )"
         aria-label="关闭"

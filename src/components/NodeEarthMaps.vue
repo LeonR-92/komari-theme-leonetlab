@@ -125,6 +125,11 @@ const chartThemeColors = computed(() => {
 
 const pointsByCode = computed(() => new Map(points.value.map(point => [point.code, point])))
 
+const chartInitOptions = {
+  renderer: 'canvas' as const,
+  devicePixelRatio: typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 3) : 2,
+}
+
 const mapSeriesData = computed(() => points.value.map(point => ({
   name: point.code,
   value: point.total,
@@ -262,6 +267,7 @@ onMounted(async () => {
           <VChart
             v-if="mapName"
             :option="chartOption"
+            :init-options="chartInitOptions"
             autoresize
             class="h-full w-full cursor-pointer"
             @click="handleMapClick"

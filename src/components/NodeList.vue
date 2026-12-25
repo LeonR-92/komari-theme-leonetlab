@@ -9,6 +9,7 @@ import { DataTooltip } from '@/components/ui/data-tooltip'
 import { ProgressThin } from '@/components/ui/progress-thin'
 import { useAppearanceController } from '@/composables/useAppearanceController'
 import { useBackgroundSurface } from '@/composables/useBackgroundSurface'
+import { compareNodesByKey, useFilteredNodes } from '@/composables/useFilteredNodes'
 import { useFinanceRates } from '@/composables/useFinanceRates'
 import { useMotionPreference } from '@/composables/useMotionPreference'
 import { useStaggeredReveal } from '@/composables/useStaggeredReveal'
@@ -53,7 +54,8 @@ const appStore = useAppStore()
 const minuteClock = useVisibleMinuteClock()
 const { pickSurfaceClass } = useBackgroundSurface()
 const { motionReduced } = useMotionPreference()
-const { shellMorphActive } = useAppearanceController()
+const { shellMorphActive, closeAppearancePanel } = useAppearanceController()
+const { toggleListSort } = useFilteredNodes()
 const { rates: exchangeRates, conversionAvailable, ensureFinanceRates } = useFinanceRates()
 
 const columns: ColumnConfig[] = [
@@ -65,46 +67,19 @@ const columns: ColumnConfig[] = [
   { key: 'mem', label: '内存', width: '96px', sortable: true },
   { key: 'disk', label: '硬盘', width: '96px', sortable: true },
   { key: 'traffic', label: '流量', width: '96px', sortable: true },
-  { key: 'rate', label: '速率', width: '86px', sortable: true },
+  { key: 'speed', label: '速率', width: '86px', sortable: true },
 ]
 
-const sortKey = computed(() => appStore.nodeSortKey || '')
+const sortKey = computed(() => appStore.nodeSortKey === 'rate' ? 'speed' : (appStore.nodeSortKey || ''))
 const sortDir = computed<1 | -1>(() => appStore.nodeSortOrder === 'desc' ? -1 : 1)
 
 const sortedNodes = computed(() => {
   const nodes = [...props.nodes]
   const key = sortKey.value
-  const dir = sortDir.value
   if (!key)
     return nodes
-  return nodes.sort((a, b) => {
-    switch (key) {
-      case 'status': return dir * (((a.online ? 1 : 0) - (b.online ? 1 : 0)) || ((a.uptime ?? 0) - (b.uptime ?? 0)))
-      case 'region': {
-        const va = (a.region || '').toLowerCase()
-        const vb = (b.region || '').toLowerCase()
-        return dir * (va < vb ? -1 : va > vb ? 1 : 0)
-      }
-      case 'name': {
-        const va = (a.name || '').toLowerCase()
-        const vb = (b.name || '').toLowerCase()
-        return dir * (va < vb ? -1 : va > vb ? 1 : 0)
-      }
-      case 'uptime': return dir * ((a.uptime ?? 0) - (b.uptime ?? 0))
-      case 'os': {
-        const va = (a.os || '').toLowerCase()
-        const vb = (b.os || '').toLowerCase()
-        return dir * (va < vb ? -1 : va > vb ? 1 : 0)
-      }
-      case 'cpu': return dir * ((a.cpu ?? 0) - (b.cpu ?? 0))
-      case 'mem': return dir * (getMemPercentage(a) - getMemPercentage(b))
-      case 'disk': return dir * (getDiskPercentage(a) - getDiskPercentage(b))
-      case 'traffic': return dir * (getTrafficUsedPercentage(a) - getTrafficUsedPercentage(b))
-      case 'rate':
-        return dir * (((a.net_out ?? 0) + (a.net_in ?? 0)) - ((b.net_out ?? 0) + (b.net_in ?? 0)))
-      default: return 0
-    }
-  })
+  const order = appStore.nodeSortOrder === 'desc' ? 'desc' : 'asc'
+  return nodes.sort((a, b) => compareNodesByKey(a, b, key, order))
 })
 
 const { revealActive: rowRevealActive, cancelReveal: cancelRowReveal } = useStaggeredReveal({
@@ -123,19 +98,7 @@ function handleSort(col: ColumnConfig) {
   if (!col.sortable)
     return
   cancelRowReveal()
-  if (appStore.nodeSortKey === col.key) {
-    if (appStore.nodeSortOrder === 'asc') {
-      appStore.nodeSortOrder = 'desc'
-    }
-    else {
-      appStore.nodeSortKey = null
-      appStore.nodeSortOrder = 'asc'
-    }
-  }
-  else {
-    appStore.nodeSortKey = col.key
-    appStore.nodeSortOrder = col.key === 'name' ? 'asc' : 'desc'
-  }
+  toggleListSort(col.key)
 }
 
 function toggleTagFilter(tag: string) {
@@ -176,7 +139,14 @@ function hasRegion(region: string | null | undefined): boolean {
   return Boolean(region?.trim())
 }
 
-function handleClick(node: NodeData) {
+function handleRowSurfaceClick(event: MouseEvent, node: NodeData) {
+  const target = event.target as HTMLElement | null
+  if (target?.closest('a, button, input, select, [role="button"]'))
+    return
+  if (event.metaKey || event.ctrlKey) {
+    window.open(`/instance/${encodeURIComponent(node.uuid)}`, '_blank', 'noopener')
+    return
+  }
   emit('click', node)
 }
 
@@ -351,25 +321,31 @@ function getCustomTags(node: NodeData): Array<string> {
         class="lnl-node-list-head grid gap-2 p-2"
         :class="pickSurfaceClass('bg-background/70', 'bg-background/72')"
         :style="gridStyle"
+        role="row"
       >
         <div
           v-for="col in columns" :key="col.key"
+          role="columnheader"
           class="lnl-node-list-col"
           :class="[
-            col.sortable ? 'is-sortable cursor-pointer' : '',
             col.sortable && sortKey === col.key ? 'is-sorted' : '',
             col.key === 'status' ? 'text-center' : 'text-left',
           ]"
-          :role="col.sortable ? 'button' : undefined"
-          :tabindex="col.sortable ? 0 : undefined"
           :aria-sort="col.sortable ? (sortKey === col.key ? (sortDir === 1 ? 'ascending' : 'descending') : 'none') : undefined"
-          :aria-label="col.sortable ? `按${col.label}排序` : undefined"
-          @click="handleSort(col)"
-          @keydown.enter.prevent="handleSort(col)"
-          @keydown.space.prevent="handleSort(col)"
         >
-          <span class="lnl-node-list-col-label text-xs text-muted-foreground">
-            {{ col.label }}<i v-if="col.sortable" class="lnl-sort-indicator" :class="{ 'is-active': sortKey === col.key, 'is-desc': sortKey === col.key && sortDir === -1 }" aria-hidden="true">{{ sortKey === col.key ? '↑' : '↕' }}</i>
+          <button
+            v-if="col.sortable"
+            type="button"
+            class="lnl-node-list-col-btn"
+            :aria-label="`按${col.label}排序`"
+            @click="handleSort(col)"
+          >
+            <span class="lnl-node-list-col-label text-xs text-muted-foreground">
+              {{ col.label }}<i class="lnl-sort-indicator" :class="{ 'is-active': sortKey === col.key, 'is-desc': sortKey === col.key && sortDir === -1 }" aria-hidden="true">{{ sortKey === col.key ? '↑' : '↕' }}</i>
+            </span>
+          </button>
+          <span v-else class="lnl-node-list-col-label text-xs text-muted-foreground">
+            {{ col.label }}
           </span>
         </div>
       </div>
@@ -388,15 +364,10 @@ function getCustomTags(node: NodeData): Array<string> {
           v-for="(node, index) in sortedNodes"
           :key="node.uuid"
           :data-vt-node-row="node.uuid"
-          role="link"
-          tabindex="0"
-          :aria-label="`${node.name} 节点详情`"
           class="lnl-node-row relative flex h-[72px] cursor-pointer flex-col justify-center px-3"
           :class="[pickSurfaceClass('', ''), !node.online && 'is-offline', motionReduced && 'is-motion-reduced', rowRevealActive && 'is-initial-rise']"
           :style="getRowTransitionStyle(index)"
-          @click="handleClick(node)"
-          @keydown.enter.self="handleClick(node)"
-          @keydown.space.prevent.self="handleClick(node)"
+          @click="handleRowSurfaceClick($event, node)"
         >
           <div class="grid gap-2 items-center" :style="gridStyle">
             <template v-for="col in columns" :key="col.key">
@@ -418,7 +389,13 @@ function getCustomTags(node: NodeData): Array<string> {
                     v-if="hasRegion(node.region)" :src="getFlagSrc(node.region)"
                     :alt="getRegionDisplayName(node.region)" class="h-[14px] w-5 shrink-0 rounded-[3px] object-cover"
                   >
-                  <span class="truncate">{{ node.name }}</span>
+                  <RouterLink
+                    :to="{ name: 'instance-detail', params: { id: node.uuid } }"
+                    class="lnl-node-row-link truncate"
+                    @click.stop="closeAppearancePanel(false)"
+                  >
+                    {{ node.name }}
+                  </RouterLink>
                   <span v-if="appStore.isLoggedIn && node.hidden" class="shrink-0 rounded border border-amber-500/35 bg-amber-500/10 px-1 py-0 text-[9px] font-medium text-amber-600 dark:text-amber-400">已隐藏</span>
                 </div>
                 <div class="flex min-w-0 items-center gap-1.5 overflow-hidden">
@@ -578,7 +555,7 @@ function getCustomTags(node: NodeData): Array<string> {
               </div>
 
               <!-- 速率 -->
-              <div v-else-if="col.key === 'rate'" :class="!node.online && 'opacity-15 grayscale blur-[1px] pointer-events-none select-none'">
+              <div v-else-if="col.key === 'speed'" :class="!node.online && 'opacity-15 grayscale blur-[1px] pointer-events-none select-none'">
                 <div class="text-[10px] flex flex-col ">
                   <span class="text-[var(--lnl-green)] flex flex-row gap-1 items-center">
                     <Icon icon="tabler:chevron-up" width="12" height="12" />
@@ -628,30 +605,54 @@ function getCustomTags(node: NodeData): Array<string> {
   background: var(--lnl-surface-inner);
 }
 
-.lnl-node-list-col.is-sortable {
-  user-select: none;
+.lnl-node-list-col-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border: 0;
   border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  user-select: none;
   transition:
     color var(--lnl-motion-fast) ease,
     transform 120ms var(--lnl-ease-out);
 }
 
-.lnl-node-list-col.is-sortable:active {
+.lnl-node-list-col-btn:active {
   transform: scale(0.97);
 }
 
-.lnl-node-list-col.is-sortable:focus-visible {
+.lnl-node-list-col-btn:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--lnl-green) 48%, transparent);
   outline-offset: 2px;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .lnl-node-list-col.is-sortable:hover .lnl-node-list-col-label {
+  .lnl-node-list-col-btn:hover .lnl-node-list-col-label {
     color: var(--foreground);
   }
-  .lnl-node-list-col.is-sortable:hover .lnl-sort-indicator {
+  .lnl-node-list-col-btn:hover .lnl-sort-indicator {
     opacity: 0.72;
   }
+}
+
+.lnl-node-row-link {
+  color: inherit;
+  text-decoration: none;
+  border-radius: 4px;
+}
+
+.lnl-node-row-link:focus-visible {
+  outline: none;
+}
+
+.lnl-node-row:has(.lnl-node-row-link:focus-visible) {
+  border-color: color-mix(in srgb, var(--lnl-green) 52%, var(--lnl-line));
+  background: var(--lnl-surface-raised);
+  outline: 2px solid color-mix(in srgb, var(--lnl-green) 48%, transparent);
+  outline-offset: -2px;
 }
 
 .lnl-node-list-col.is-sorted .lnl-node-list-col-label {
@@ -737,7 +738,7 @@ function getCustomTags(node: NodeData): Array<string> {
   }
 }
 
-.lnl-node-row:active:not(:has(button:active)) {
+.lnl-node-row:active:not(:has(button:active, a:active)) {
   transform: scale(0.996);
 }
 

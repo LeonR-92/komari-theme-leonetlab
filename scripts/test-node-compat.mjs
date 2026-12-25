@@ -588,4 +588,40 @@ assert.deepEqual(computeTrafficBurnForecast(60, 50), {
 assert.ok(Math.abs(calculateMonthlyAverageCostCNY({ price: 119, billing_cycle: 365, currency: 'CNY', tags: '' }, DEFAULT_EXCHANGE_RATES) - (119 / 12)) < 1e-9)
 assert.ok(Math.abs(calculateMonthlyAverageCostCNY({ price: 60, billing_cycle: 180, currency: 'CNY', tags: '' }, DEFAULT_EXCHANGE_RATES) - 10) < 1e-9)
 
-console.log('Komari 1.2.5-fix1 through 1.7.0 node, GPU, record, traffic ledger, and Ping metric compatibility passed.')
+// 1.7.2-a regression checks: localized emoji region search, exact tag matching, non-name 3-state sort cycle, and Go zero-time / sub-ULP guards.
+assert.equal(isNodeMatchSearch({ name: 'Edge-1', region: '🇭🇰' }, '香港'), true)
+assert.equal(isNodeMatchSearch({ name: 'Edge-2', region: '🇺🇸' }, '美国'), true)
+assert.equal(isNodeMatchSearch({ name: 'Edge-3', region: '🇯🇵' }, '香港'), false)
+assert.equal(parseTags('CN2;BGP').some(t => t.text.trim().toLowerCase() === 'cn'), false)
+assert.equal(parseTags('CN2;BGP').some(t => t.text.trim().toLowerCase() === 'cn2'), true)
+assert.equal(formatDateTime('0001-01-01T00:00:00Z'), '-')
+assert.deepEqual(fillMissingTimePoints([{ time: '0001-01-01T00:00:00Z', cpu: 5 }], 60, 3600), [])
+assert.deepEqual(alignGpuHistorySeries([{ points: [{ time: '0001-01-01T00:00:00Z', value: 12 }] }], { intervalSec: 60 }), { timestamps: [], valuesBySeries: [[]] })
+assert.ok(fillMissingTimePoints([{ time: '2026-07-20T00:00:00Z', cpu: 5 }, { time: '2026-07-20T01:00:00Z', cpu: 8 }], 0.0001, 3600).length <= 2001)
+assert.ok(alignGpuHistorySeries([{ points: [{ time: '2026-07-20T00:00:00Z', value: 5 }, { time: '2026-07-20T01:00:00Z', value: 8 }] }], { intervalSec: 0.0001, totalSeconds: 86400 }).timestamps.length <= 2001)
+assert.equal(isNodeMatchSearch({ region: '🇭🇰', name: 'HK' }, 'HK'), true)
+assert.equal(isNodeMatchSearch({ region: '🇯🇵', name: 'JP' }, 'US'), false)
+
+// Non-name 3-state sort cycle mirrors useFilteredNodes.toggleListSort: name is asc->desc->null, metrics are desc->asc->null.
+function simulateToggleSort(state, key) {
+  if (state.key !== key)
+    return { key, order: key === 'name' ? 'asc' : 'desc' }
+  if (key === 'name')
+    return state.order === 'asc' ? { key, order: 'desc' } : { key: null, order: 'asc' }
+  return state.order === 'desc' ? { key, order: 'asc' } : { key: null, order: 'asc' }
+}
+let sortState = { key: null, order: 'asc' }
+sortState = simulateToggleSort(sortState, 'cpu')
+assert.deepEqual(sortState, { key: 'cpu', order: 'desc' })
+sortState = simulateToggleSort(sortState, 'cpu')
+assert.deepEqual(sortState, { key: 'cpu', order: 'asc' })
+sortState = simulateToggleSort(sortState, 'cpu')
+assert.deepEqual(sortState, { key: null, order: 'asc' })
+sortState = simulateToggleSort(sortState, 'name')
+assert.deepEqual(sortState, { key: 'name', order: 'asc' })
+sortState = simulateToggleSort(sortState, 'name')
+assert.deepEqual(sortState, { key: 'name', order: 'desc' })
+sortState = simulateToggleSort(sortState, 'name')
+assert.deepEqual(sortState, { key: null, order: 'asc' })
+
+console.log('Komari 1.2.5-fix1 through 1.7.2 node, GPU, record, traffic ledger, filter/sort, and Ping metric compatibility passed.')

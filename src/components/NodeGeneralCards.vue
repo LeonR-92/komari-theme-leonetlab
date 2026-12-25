@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { NodeData } from '@/stores/nodes'
 import type { CurrencyCode } from '@/utils/financeHelper'
+import { Icon } from '@iconify/vue'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { CardX } from '@/components/ui/card-x'
 import { DataTooltip } from '@/components/ui/data-tooltip'
@@ -316,10 +317,9 @@ onBeforeUnmount(() => {
 
     <div class="lnl-summary-metrics" data-vt="summary-strip" :class="[cardGridClass, { 'is-finance-elevated': financeLayerElevated }]">
       <CardX
-        hoverable
         class="group lnl-summary-surface-motion h-full border-none rounded-md"
         :class="[
-          pickSurfaceClass('bg-background/60 hover:bg-background', 'bg-background/50 hover:bg-background backdrop-blur-xs'),
+          pickSurfaceClass('bg-background/60', 'bg-background/50 backdrop-blur-xs'),
           showVisualPanel ? 'col-span-4 row-span-1 col-start-1 row-start-1' : 'col-span-1 row-start-1 col-start-1 min-h-18 lg:min-h-24 lg:row-start-1 lg:col-start-1',
         ]"
         content-class="h-full !p-3"
@@ -331,7 +331,7 @@ onBeforeUnmount(() => {
           </div>
           <Transition v-bind="metricSwitchTransitionProps">
             <div
-              :key="`memory-${summaryTransitionKey}`" class="flex flex-wrap items-baseline gap-1 min-w-0"
+              :key="`memory-${summaryTransitionKey}`" class="flex flex-wrap items-baseline gap-1 min-w-0 tabular-nums"
               :style="getMetricSwitchStyle(0)"
             >
               <span class="text-md md:text-2xl font-bold leading-none tracking-tight">
@@ -345,10 +345,9 @@ onBeforeUnmount(() => {
         </div>
       </CardX>
       <CardX
-        hoverable
         class="group lnl-summary-surface-motion h-full border-none rounded-md"
         :class="[
-          pickSurfaceClass('bg-background/60 hover:bg-background', 'bg-background/50 hover:bg-background backdrop-blur-xs'),
+          pickSurfaceClass('bg-background/60', 'bg-background/50 backdrop-blur-xs'),
           showVisualPanel ? 'col-span-4 row-span-1 col-start-1 row-start-2' : 'col-span-1 row-start-2 col-start-1 min-h-18 lg:min-h-24 lg:row-start-1 lg:col-start-2',
         ]"
         content-class="h-full !p-3"
@@ -360,7 +359,7 @@ onBeforeUnmount(() => {
           </div>
           <Transition v-bind="metricSwitchTransitionProps">
             <div
-              :key="`disk-${summaryTransitionKey}`" class="flex flex-wrap items-baseline gap-1 min-w-0"
+              :key="`disk-${summaryTransitionKey}`" class="flex flex-wrap items-baseline gap-1 min-w-0 tabular-nums"
               :style="getMetricSwitchStyle(1)"
             >
               <span class="text-md md:text-2xl font-bold leading-none tracking-tight">{{ formattedDiskUsed.value
@@ -395,7 +394,7 @@ onBeforeUnmount(() => {
             </div>
             <Transition v-bind="metricSwitchTransitionProps">
               <div
-                :key="`payment-total-${summaryTransitionKey}`" class="flex flex-wrap items-baseline gap-1 min-w-0"
+                :key="`payment-total-${summaryTransitionKey}`" class="flex flex-wrap items-baseline gap-1 min-w-0 tabular-nums"
                 :style="getMetricSwitchStyle(2)"
               >
                 <span class="text-md md:text-2xl font-bold leading-none tracking-tight">
@@ -410,10 +409,10 @@ onBeforeUnmount(() => {
         </CardX>
         <CardX
           id="lnl-finance-popover"
-          hoverable data-finance-popover
+          data-finance-popover
           :inert="!openFinanceCard"
           :aria-hidden="!openFinanceCard"
-          class="lnl-finance-popover absolute top-0 z-20 h-44 rounded-md border-none"
+          class="lnl-finance-popover absolute top-0 z-20 h-44 rounded-[var(--lnl-radius-card)] border-none"
           :class="[
             pickSurfaceClass('bg-background', 'bg-background/50 backdrop-blur-lg'),
             openFinanceCard && 'is-open',
@@ -429,7 +428,7 @@ onBeforeUnmount(() => {
                   </div>
                   <Transition v-bind="metricSwitchTransitionProps">
                     <div
-                      :key="`remaining-value-${summaryTransitionKey}-${exchangeRateBaseCurrency}`" class="flex min-w-0 items-baseline truncate"
+                      :key="`remaining-value-${summaryTransitionKey}-${exchangeRateBaseCurrency}`" class="flex min-w-0 items-baseline truncate tabular-nums"
                       :style="getMetricSwitchStyle(index)"
                     >
                       <span class="shrink-0 text-xs mr-0.5 font-semibold leading-none text-muted-foreground">
@@ -448,7 +447,7 @@ onBeforeUnmount(() => {
                 aria-label="关闭财务汇率详情"
                 @click.stop="closeFinancePopover(true)"
               >
-                ×
+                <Icon icon="lucide:x" :width="14" :height="14" aria-hidden="true" />
               </button>
             </div>
             <div class="flex-1" />
@@ -498,7 +497,7 @@ onBeforeUnmount(() => {
                 </div>
               </div>
               <div class="flex-1" />
-              <div class="grid grid-cols-2 gap-y-1 gap-x-4">
+              <div class="grid grid-cols-2 gap-y-1 gap-x-4 tabular-nums">
                 <div
                   v-for="(row, index) in exchangeRateRows" :key="row.currency"
                   class="text-[11px] flex items-center "
@@ -520,10 +519,9 @@ onBeforeUnmount(() => {
         </CardX>
       </div>
       <CardX
-        hoverable
         class="group lnl-summary-surface-motion h-full border-none rounded-md"
         :class="[
-          pickSurfaceClass('bg-background/60 hover:bg-background', 'bg-background/50 hover:bg-background backdrop-blur-xs'),
+          pickSurfaceClass('bg-background/60', 'bg-background/50 backdrop-blur-xs'),
           showVisualPanel ? 'col-span-4 row-span-1 col-start-5 row-start-2' : 'col-span-1 row-start-2 col-start-2 min-h-18 lg:min-h-24 lg:row-start-1 lg:col-start-4',
         ]"
         content-class="h-full !p-3"
@@ -540,7 +538,7 @@ onBeforeUnmount(() => {
           >
             <Transition v-bind="metricSwitchTransitionProps">
               <div
-                :key="`traffic-${summaryTransitionKey}`" class="flex items-baseline gap-1"
+                :key="`traffic-${summaryTransitionKey}`" class="flex items-baseline gap-1 tabular-nums"
                 :style="getMetricSwitchStyle(3)"
               >
                 <span class="inline-block text-md md:text-2xl font-bold leading-none tracking-tight">
@@ -556,10 +554,9 @@ onBeforeUnmount(() => {
       </CardX>
 
       <CardX
-        hoverable
         class="group lnl-summary-surface-motion h-full border-none rounded-md"
         :class="[
-          pickSurfaceClass('bg-background/60 hover:bg-background', 'bg-background/50 hover:bg-background backdrop-blur-xs'),
+          pickSurfaceClass('bg-background/60', 'bg-background/50 backdrop-blur-xs'),
           showVisualPanel ? 'col-span-4 row-span-1 col-start-9 row-start-1' : 'col-span-1 row-start-1 col-start-3 min-h-18 lg:min-h-24 lg:row-start-1 lg:col-start-5',
         ]"
         content-class="h-full !p-3"
@@ -571,7 +568,7 @@ onBeforeUnmount(() => {
           </div>
           <Transition v-bind="metricSwitchTransitionProps">
             <div
-              :key="`speed-up-${summaryTransitionKey}`" class="flex items-baseline gap-1"
+              :key="`speed-up-${summaryTransitionKey}`" class="flex items-baseline gap-1 tabular-nums"
               :style="getMetricSwitchStyle(4)"
             >
               <span class="text-md md:text-2xl font-bold leading-none tracking-tight">{{ formattedSpeedUp.value
@@ -582,10 +579,9 @@ onBeforeUnmount(() => {
         </div>
       </CardX>
       <CardX
-        hoverable
         class="group lnl-summary-surface-motion h-full border-none rounded-md"
         :class="[
-          pickSurfaceClass('bg-background/60 hover:bg-background', 'bg-background/50 hover:bg-background backdrop-blur-xs'),
+          pickSurfaceClass('bg-background/60', 'bg-background/50 backdrop-blur-xs'),
           showVisualPanel ? 'col-span-4 row-span-1 col-start-9 row-start-2' : 'col-span-1 row-start-2 col-start-3 min-h-18 lg:min-h-24 lg:row-start-1 lg:col-start-6',
         ]"
         content-class="h-full !p-3"
@@ -597,7 +593,7 @@ onBeforeUnmount(() => {
           </div>
           <Transition v-bind="metricSwitchTransitionProps">
             <div
-              :key="`speed-down-${summaryTransitionKey}`" class="flex items-baseline gap-1"
+              :key="`speed-down-${summaryTransitionKey}`" class="flex items-baseline gap-1 tabular-nums"
               :style="getMetricSwitchStyle(5)"
             >
               <span class="text-md md:text-2xl font-bold leading-none tracking-tight">
@@ -660,7 +656,7 @@ onBeforeUnmount(() => {
   padding: 2px 3px;
   border: 1px solid color-mix(in srgb, var(--lnl-line) 70%, transparent);
   color: color-mix(in srgb, var(--muted-foreground) 55%, transparent);
-  font: 500 8px/1 var(--font-mono);
+  font: 500 9.5px/1 var(--font-mono);
   letter-spacing: 0.14em;
   opacity: 0.85;
   transition:
@@ -690,9 +686,9 @@ onBeforeUnmount(() => {
   transform: translate3d(-50%, -10px, 0) scale(0.96);
   transform-origin: top center;
   transition:
-    opacity 150ms var(--lnl-ease-in),
-    transform 160ms var(--lnl-ease-in),
-    visibility 0s linear 160ms;
+    opacity 130ms var(--lnl-ease-in),
+    transform 130ms var(--lnl-ease-in),
+    visibility 0s linear 130ms;
 }
 
 .lnl-finance-popover.is-open {

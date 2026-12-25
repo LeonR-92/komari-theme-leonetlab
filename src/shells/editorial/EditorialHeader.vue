@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { Icon } from '@iconify/vue'
 import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { RouterLink } from 'vue-router'
 import BrandMark from '@/components/BrandMark.vue'
 import { DataTooltip } from '@/components/ui/data-tooltip'
+import { useAnnouncer } from '@/composables/useAnnouncer'
 import { useAppearanceController } from '@/composables/useAppearanceController'
 import { useMotionPreference } from '@/composables/useMotionPreference'
 import { useAppStore } from '@/stores/app'
@@ -12,10 +13,10 @@ import { getInitManager } from '@/utils/init'
 
 defineOptions({ inheritAttrs: false })
 
-const router = useRouter()
 const appStore = useAppStore()
 const nodesStore = useNodesStore()
 const { motionReduced } = useMotionPreference()
+const { announce } = useAnnouncer()
 const isScrolled = inject<ReturnType<typeof ref<boolean>>>('isScrolled', ref(false))
 const {
   appearancePanelOpen,
@@ -61,11 +62,13 @@ async function handleLiveStatusClick() {
   if (!manager)
     return
   isRefreshing.value = true
+  announce('正在刷新节点状态')
   try {
     if (nodesStore.activeTransport === 'http' && appStore.rpcTransportMode === 'websocket')
       await manager.reconnectWebSocket()
     else
       await manager.refreshNow()
+    announce('节点状态已更新')
   }
   finally {
     window.setTimeout(() => {
@@ -103,6 +106,9 @@ function clearLeaveTimer() {
 }
 
 function jumpToSetting(event?: MouseEvent) {
+  if (event && (event.metaKey || event.ctrlKey || event.shiftKey || event.button === 1))
+    return
+  event?.preventDefault()
   if (leavingForAdmin.value)
     return
   closeAppearancePanel(false)
@@ -128,6 +134,16 @@ function jumpToSetting(event?: MouseEvent) {
   }, 760)
 }
 
+function handleAdminCancelKeydown(event: KeyboardEvent) {
+  if (!leavingForAdmin.value || event.key !== 'Escape')
+    return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  clearLeaveTimer()
+  leavingForAdmin.value = false
+  announce('已取消前往管理控制台')
+}
+
 function handlePageShow() {
   clearLeaveTimer()
   leavingForAdmin.value = false
@@ -140,10 +156,12 @@ watch(() => appStore.brandLogoUrl, () => {
 onMounted(() => {
   registerAppearanceButton(document.querySelector('[data-action="toggleAppearance"]'))
   window.addEventListener('pageshow', handlePageShow)
+  window.addEventListener('keydown', handleAdminCancelKeydown, true)
 })
 
 onUnmounted(() => {
   window.removeEventListener('pageshow', handlePageShow)
+  window.removeEventListener('keydown', handleAdminCancelKeydown, true)
   clearLeaveTimer()
 })
 </script>
@@ -152,7 +170,7 @@ onUnmounted(() => {
   <header v-bind="$attrs" class="ed-header" :class="{ 'is-scrolled': isScrolled }">
     <div class="ed-header-inner mx-auto max-w-[1520px]">
       <DataTooltip portal content="返回观测总览" placement="bottom" touch-mode="ignore" content-class="whitespace-nowrap px-2 py-1 text-[11px]">
-        <button class="ed-brand" type="button" @click="router.push('/')">
+        <RouterLink class="ed-brand" to="/">
           <span class="ed-brand-mark" data-vt="brand-mark">
             <img v-if="logoVisible" :src="appStore.brandLogoUrl" alt="" @error="handleLogoError">
             <BrandMark v-else class="size-full" />
@@ -161,7 +179,7 @@ onUnmounted(() => {
             <strong class="ed-serif">{{ appStore.brandName }}</strong>
             <small>{{ appStore.brandHeaderSubtitle }}</small>
           </span>
-        </button>
+        </RouterLink>
       </DataTooltip>
 
       <div class="ed-header-right">
@@ -170,11 +188,12 @@ onUnmounted(() => {
             type="button"
             class="ed-status-pill"
             :class="[liveStatusTone, { 'is-refreshing': isRefreshing }]"
+            :aria-busy="isRefreshing"
             :aria-label="`在线节点与链路状态：${liveStatusText}，点击刷新`"
             @click="handleLiveStatusClick"
           >
             <i class="ed-status-dot" :class="{ 'is-static': motionReduced || !nodesStore.initialized }" aria-hidden="true" />
-            <span>{{ liveStatusText }}</span>
+            <span class="ed-status-pill-label">{{ liveStatusText }}</span>
           </button>
         </DataTooltip>
 
@@ -205,8 +224,8 @@ onUnmounted(() => {
             touch-mode="ignore"
             content-class="whitespace-nowrap px-2 py-1 text-[11px]"
           >
-            <button
-              type="button"
+            <a
+              href="/admin"
               class="ed-icon-btn is-icon-only"
               :class="{ 'is-leaving': leavingForAdmin }"
               data-action="jumpToSetting"
@@ -214,7 +233,7 @@ onUnmounted(() => {
               @click="jumpToSetting($event)"
             >
               <Icon icon="icon-park-outline:setting" :width="17" :height="17" />
-            </button>
+            </a>
           </DataTooltip>
         </nav>
       </div>
@@ -417,15 +436,38 @@ onUnmounted(() => {
 }
 
 .ed-status-pill-wrap {
+  display: inline-flex;
+}
+
+.ed-status-pill-label {
   display: none;
 }
 
-@media (min-width: 720px) {
-  .ed-status-pill-wrap {
-    display: inline-flex;
-  }
+@media (max-width: 719px) {
   .ed-status-pill {
     display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border-radius: 50%;
+  }
+}
+
+@media (pointer: coarse) and (max-width: 719px) {
+  .ed-status-pill {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+@media (min-width: 720px) {
+  .ed-status-pill {
+    display: inline-flex;
+  }
+  .ed-status-pill-label {
+    display: inline;
   }
 }
 

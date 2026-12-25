@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import NodeEarthGlobe from '@/components/NodeEarthGlobe.vue'
+import ShortcutHelpDialog from '@/components/ShortcutHelpDialog.vue'
 import { Toaster } from '@/components/ui/sonner'
+import { useAnnouncer } from '@/composables/useAnnouncer'
 import { registerShellSwapHooks } from '@/composables/useAppearanceController'
+import { isEditableElement, isOverlayBlockingShortcuts } from '@/composables/useFilteredNodes'
 import { useMotionPreference } from '@/composables/useMotionPreference'
 import { useAppStore } from '@/stores/app'
 import { useNodesStore } from '@/stores/nodes'
-import { destroyInitManager, initApp } from '@/utils/init'
+import { destroyInitManager, getInitManager, initApp } from '@/utils/init'
 import AppearancePopover from './components/AppearancePopover.vue'
 import Background from './components/Background.vue'
 import Footer from './components/Footer.vue'
@@ -22,7 +25,10 @@ const EditorialFooter = defineAsyncComponent(() => import('@/shells/editorial/Ed
 const appStore = useAppStore()
 const nodesStore = useNodesStore()
 const route = useRoute()
+const router = useRouter()
 const { motionReduced } = useMotionPreference()
+const { announcement, announce } = useAnnouncer()
+const shortcutHelpOpen = ref(false)
 
 // Bump this key only when a release intentionally needs to present the intro
 // again. The value still keeps the animation to once per browser session.
@@ -253,6 +259,10 @@ async function unparkGlobeToConnectedSlot(): Promise<void> {
     return
   if (!isEarthMode())
     return
+  if (route.name !== 'home') {
+    releaseMarkerIntroSuppression()
+    return
+  }
   const deadline = performance.now() + 1200
   while (performance.now() < deadline) {
     if (componentUnmounting)
@@ -373,6 +383,8 @@ async function mountIntroGlobeStage(): Promise<boolean> {
   await nextTick()
   globePhase.value = 'intro-stage'
   await nextTick()
+  if (componentUnmounting)
+    return false
   window.addEventListener('resize', handleHandoffResize)
   return true
 }
@@ -604,6 +616,8 @@ async function finishIntro() {
   if (rects) {
     await nextTick()
     await startGlobeFlight(rects.source, rects.target)
+    if (componentUnmounting || introPhase.value !== 'finishing')
+      return
     window.addEventListener('transitionend', handleHandoffTransitionEnd)
     if (introFinalizeTimer !== null)
       window.clearTimeout(introFinalizeTimer)
@@ -717,24 +731,86 @@ async function replayIntro() {
   await finishIntro()
 }
 
-// 非首访 / 减少动态 / intro 回退后的路由返回：无飞行过程，地球引擎直接在
-// dashboard 槽位挂载。槽位随 HomeView 渲染，慢服务器上按 rAF 轮询等待。
-watch([appShellMounted, globePhase], async ([shell, phase]) => {
-  if (componentUnmounting || phase !== 'none' || !shell || introWillPlay.value || showLaunch.value || !isEarthMode())
-    return
-  await nextTick()
-  const deadline = performance.now() + 2000
-  while (globePhase.value === 'none' && performance.now() < deadline) {
+// 非首访 / 减少动态 / intro 回退 / 详情直达返回首页：无飞行过程，地球引擎直接在
+// dashboard 槽位挂载；若后台延迟配置关闭地球模式则立即释放槽位与 WebGL。
+let slotMountRunId = 0
+watch(
+  [appShellMounted, globePhase, introWillPlay, () => route.name, () => appStore.earthViewMode, globeTargetSelector],
+  async ([shell, phase, willPlay, currentRoute]) => {
+    const runId = ++slotMountRunId
     if (componentUnmounting)
       return
-    if (document.querySelector(globeTargetSelector.value)) {
-      globePhase.value = 'slot'
-      void requestDashboardPulse('landing')
+    if (!isEarthMode()) {
+      if (phase === 'slot') {
+        globePhase.value = 'none'
+        shellGlobeParked.value = false
+        flightShellVisible.value = false
+      }
       return
     }
-    await nextFrame()
+    if (phase !== 'none' || !shell || willPlay || showLaunch.value || currentRoute !== 'home')
+      return
+    await nextTick()
+    const deadline = performance.now() + 2000
+    while (globePhase.value === 'none' && performance.now() < deadline) {
+      if (runId !== slotMountRunId || componentUnmounting || route.name !== 'home' || !isEarthMode())
+        return
+      if (document.querySelector(globeTargetSelector.value)) {
+        globePhase.value = 'slot'
+        void requestDashboardPulse('landing')
+        return
+      }
+      await nextFrame()
+    }
+  },
+  { immediate: true, flush: 'post' },
+)
+
+function handleGlobalShortcuts(event: KeyboardEvent) {
+  if (event.metaKey || event.ctrlKey || event.altKey || appStore.introActive)
+    return
+  if (isEditableElement(event.target))
+    return
+  if (event.key === '?' || (event.key === '/' && event.shiftKey)) {
+    if (!shortcutHelpOpen.value && isOverlayBlockingShortcuts())
+      return
+    event.preventDefault()
+    shortcutHelpOpen.value = !shortcutHelpOpen.value
+    return
   }
-}, { immediate: true, flush: 'post' })
+  if (isOverlayBlockingShortcuts())
+    return
+  const key = event.key.toLowerCase()
+  if (key === 'r') {
+    event.preventDefault()
+    const manager = getInitManager()
+    if (manager) {
+      void manager.refreshNow()
+      announce('正在刷新节点状态')
+    }
+    return
+  }
+  if (key === 'v' && route.name === 'home') {
+    event.preventDefault()
+    const next = appStore.nodeViewMode === 'card' ? 'list' : 'card'
+    appStore.nodeViewMode = next
+    announce(next === 'card' ? '已切换为卡片视图' : '已切换为列表视图')
+  }
+}
+
+function handleOpenShortcutHelp() {
+  shortcutHelpOpen.value = true
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', handleGlobalShortcuts)
+  window.addEventListener('komari-observatory:open-shortcuts', handleOpenShortcutHelp)
+})
+
+watch(() => router.currentRoute.value.fullPath, () => {
+  if (shortcutHelpOpen.value)
+    shortcutHelpOpen.value = false
+})
 
 watch(() => route.name, (nextRoute, previousRoute) => {
   if (nextRoute !== 'home' || !previousRoute || previousRoute === 'home')
@@ -772,6 +848,8 @@ onUnmounted(() => {
   pendingWaitResolvers.clear()
   appStore.introActive = false
   stopHandoffResizeWatch()
+  window.removeEventListener('keydown', handleGlobalShortcuts)
+  window.removeEventListener('komari-observatory:open-shortcuts', handleOpenShortcutHelp)
   window.removeEventListener('komari-observatory:replay-intro', handleReplayIntroRequest)
   window.removeEventListener('transitionend', handleHandoffTransitionEnd)
   if (introFinalizeTimer !== null)
@@ -830,9 +908,15 @@ onUnmounted(() => {
       :style="flightShellStyle"
       aria-hidden="true"
     />
+    <a v-if="appShellMounted && introComplete" href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[200] focus:rounded-lg focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-foreground focus:shadow-lg focus:ring-2 focus:ring-ring">
+      跳至主内容
+    </a>
+    <div class="sr-only" role="status" aria-live="polite" aria-atomic="true">
+      {{ announcement }}
+    </div>
     <EditorialHeader v-if="appShellMounted && appStore.isEditorial" :inert="!introComplete" :class="{ 'lnl-reveal-header': introRevealActive, 'lnl-header-staged': !introComplete }" />
     <Header v-else-if="appShellMounted" :inert="!introComplete" :class="{ 'lnl-reveal-header': introRevealActive, 'lnl-header-staged': !introComplete }" />
-    <main v-if="appShellMounted" class="flex-1" :inert="!introComplete">
+    <main v-if="appShellMounted" id="main-content" tabindex="-1" class="flex-1 outline-none" :inert="!introComplete">
       <div
         class="lnl-shell mx-auto"
         :class="[
@@ -858,6 +942,7 @@ onUnmounted(() => {
     <EditorialFooter v-if="appShellMounted && footerReady && appStore.isEditorial" :inert="!introComplete" />
     <Footer v-else-if="appShellMounted && footerReady" :inert="!introComplete" />
     <AppearancePopover v-if="appShellMounted" :inert="!introComplete" />
+    <ShortcutHelpDialog :open="shortcutHelpOpen" @close="shortcutHelpOpen = false" />
     <Toaster rich-colors close-button position="top-center" />
   </Provider>
 </template>

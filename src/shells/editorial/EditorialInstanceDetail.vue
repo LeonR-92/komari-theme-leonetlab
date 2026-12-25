@@ -1,16 +1,21 @@
 <script setup lang="ts">
 import type { CurrencyCode } from '@/utils/financeHelper'
 import { Icon } from '@iconify/vue'
-import { computed, defineAsyncComponent, onBeforeMount, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeMount, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { toast } from 'vue-sonner'
 import DetailChartSkeleton from '@/components/DetailChartSkeleton.vue'
 import { DataTooltip } from '@/components/ui/data-tooltip'
 import { Empty } from '@/components/ui/empty'
+import { useAnnouncer } from '@/composables/useAnnouncer'
+import { isEditableElement, isOverlayBlockingShortcuts, useFilteredNodes } from '@/composables/useFilteredNodes'
 import { useFinanceRates } from '@/composables/useFinanceRates'
 import { useMotionPreference } from '@/composables/useMotionPreference'
 import { useAppStore } from '@/stores/app'
 import { useNodesStore } from '@/stores/nodes'
 import * as financeHelper from '@/utils/financeHelper'
+import { getCountryCodeFromRegion } from '@/utils/geoHelper'
+import { parseNodeGroups } from '@/utils/groupHelper'
 import {
   computeTrafficBurnForecast,
   computeTrafficCycleProgress,
@@ -44,9 +49,20 @@ const router = useRouter()
 const appStore = useAppStore()
 const minuteClock = useVisibleMinuteClock()
 const nodesStore = useNodesStore()
+const { announce } = useAnnouncer()
+const { filteredNodes } = useFilteredNodes()
 const { motionReduced } = useMotionPreference()
 const { rates: exchangeRates, ensureFinanceRates } = useFinanceRates()
 const financeBaseCurrency = ref<CurrencyCode>(financeHelper.getStoredFinanceCurrency(appStore.nodeCardCurrency))
+
+const switcherOpen = ref(false)
+const switcherQuery = ref('')
+const switcherActiveIndex = ref(0)
+const switcherRootRef = ref<HTMLElement | null>(null)
+const switcherTriggerRef = ref<HTMLButtonElement | null>(null)
+const switcherInputRef = ref<HTMLInputElement | null>(null)
+const linkCopied = ref(false)
+let linkCopiedTimer: number | null = null
 
 watch(() => appStore.nodeCardCurrency, (nextCurrency) => {
   if (!financeHelper.hasStoredFinanceCurrency())
@@ -61,20 +77,48 @@ onBeforeMount(() => {
 function goToAdjacentNode(targetUuid?: string | null) {
   if (!targetUuid)
     return
+  closeSwitcher(false)
   void router.push({ name: 'instance-detail', params: { id: targetUuid } })
 }
 
+async function navigateToHomeToolbar() {
+  await router.push('/')
+  await nextTick()
+  window.setTimeout(() => {
+    document.querySelector<HTMLElement>('[data-vt="node-toolbar"]')?.scrollIntoView({
+      behavior: motionReduced.value ? 'auto' : 'smooth',
+      block: 'start',
+    })
+  }, 60)
+}
+
 function filterByGroup(groupName: string) {
-  const firstGroup = groupName.split(';').map(item => item.trim()).find(Boolean)
-  if (!firstGroup)
+  const trimmed = groupName.trim()
+  if (!trimmed)
     return
-  appStore.nodeSelectedGroup = firstGroup
-  void router.push('/')
+  appStore.resetNodeFilters()
+  appStore.nodeSelectedGroup = trimmed
+  void navigateToHomeToolbar()
+}
+
+function filterByRegion(region: string) {
+  const code = getCountryCodeFromRegion(region) || region.trim()
+  if (!code)
+    return
+  appStore.resetNodeFilters()
+  appStore.nodeSelectedGroup = 'all'
+  appStore.nodeRegionFilter = code
+  void navigateToHomeToolbar()
 }
 
 function filterByTag(tag: string) {
-  appStore.nodeTagFilter = tag
-  void router.push('/')
+  const trimmed = tag.trim()
+  if (!trimmed)
+    return
+  appStore.resetNodeFilters()
+  appStore.nodeSelectedGroup = 'all'
+  appStore.nodeTagFilter = trimmed
+  void navigateToHomeToolbar()
 }
 
 const nodeUuid = computed(() => {
@@ -82,18 +126,148 @@ const nodeUuid = computed(() => {
   return Array.isArray(id) ? (id[0] ?? '') : (id ?? '')
 })
 const data = computed(() => nodesStore.nodesByUuid.get(nodeUuid.value))
-const nodeIndex = computed(() => nodesStore.nodes.findIndex(item => item.uuid === nodeUuid.value))
-const prevNode = computed(() => nodeIndex.value > 0 ? nodesStore.nodes[nodeIndex.value - 1] : null)
-const nextNode = computed(() => nodeIndex.value >= 0 && nodeIndex.value < nodesStore.nodes.length - 1 ? nodesStore.nodes[nodeIndex.value + 1] : null)
+const navNodeList = computed(() => filteredNodes.value.some(item => item.uuid === nodeUuid.value) ? filteredNodes.value : nodesStore.nodes)
+const nodeIndex = computed(() => navNodeList.value.findIndex(item => item.uuid === nodeUuid.value))
+const prevNode = computed(() => nodeIndex.value > 0 ? navNodeList.value[nodeIndex.value - 1] : null)
+const nextNode = computed(() => nodeIndex.value >= 0 && nodeIndex.value < navNodeList.value.length - 1 ? navNodeList.value[nodeIndex.value + 1] : null)
+const nodeGroups = computed(() => parseNodeGroups(data.value?.group ?? ''))
 const nodeTags = computed(() => data.value ? parseTags(data.value.tags).map(tag => tag.text) : [])
 const nodeHasIpv4 = computed(() => data.value ? hasIPv4(data.value.ipv4) : false)
 const nodeHasIpv6 = computed(() => data.value ? hasIPv6(data.value.ipv6) : false)
 
+const switcherMatches = computed(() => {
+  const kw = switcherQuery.value.trim().toLowerCase()
+  if (!kw)
+    return navNodeList.value
+  return navNodeList.value.filter(item =>
+    item.name.toLowerCase().includes(kw)
+    || (item.region ?? '').toLowerCase().includes(kw)
+    || getRegionDisplayName(item.region ?? '').toLowerCase().includes(kw),
+  )
+})
+
+watch(switcherQuery, () => {
+  switcherActiveIndex.value = 0
+})
+
+function openSwitcher() {
+  switcherOpen.value = true
+  switcherQuery.value = ''
+  switcherActiveIndex.value = Math.max(0, nodeIndex.value)
+  void nextTick(() => {
+    switcherInputRef.value?.focus({ preventScroll: true })
+  })
+}
+
+function closeSwitcher(returnFocus = false) {
+  if (!switcherOpen.value)
+    return
+  switcherOpen.value = false
+  switcherQuery.value = ''
+  if (returnFocus) {
+    void nextTick(() => {
+      switcherTriggerRef.value?.focus({ preventScroll: true })
+    })
+  }
+}
+
+function toggleSwitcher() {
+  if (switcherOpen.value)
+    closeSwitcher(true)
+  else
+    openSwitcher()
+}
+
+function handleSwitcherKeydown(event: KeyboardEvent) {
+  const list = switcherMatches.value
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    closeSwitcher(true)
+    return
+  }
+  if (!list.length)
+    return
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    switcherActiveIndex.value = (switcherActiveIndex.value + 1) % list.length
+  }
+  else if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    switcherActiveIndex.value = (switcherActiveIndex.value - 1 + list.length) % list.length
+  }
+  else if (event.key === 'Enter') {
+    event.preventDefault()
+    const target = list[switcherActiveIndex.value] ?? list[0]
+    if (target) {
+      closeSwitcher(false)
+      goToAdjacentNode(target.uuid)
+    }
+  }
+}
+
+function handleSwitcherPointerDown(event: PointerEvent) {
+  if (!switcherOpen.value)
+    return
+  const target = event.target as Node | null
+  if (target && switcherRootRef.value && !switcherRootRef.value.contains(target))
+    closeSwitcher(false)
+}
+
+async function copyNodeLink(event: MouseEvent) {
+  const node = data.value
+  if (!node)
+    return
+  const isDiagnostic = event.shiftKey
+  const url = window.location.href
+  const text = isDiagnostic
+    ? [
+        `节点：${node.name}`,
+        `地区：${getRegionDisplayName(node.region ?? '') || '-'}`,
+        `状态：${node.online ? '在线' : '离线'}`,
+        `CPU：${(node.cpu ?? 0).toFixed(1)}%`,
+        `内存：${formatBytesWithConfig(node.ram ?? 0, appStore.byteDecimals)} / ${formatBytesWithConfig(node.mem_total ?? 0, appStore.byteDecimals)}`,
+        `磁盘：${formatBytesWithConfig(node.disk ?? 0, appStore.byteDecimals)} / ${formatBytesWithConfig(node.disk_total ?? 0, appStore.byteDecimals)}`,
+        `运行时间：${formatUptimeWithFormat(node.uptime ?? 0, 'minute')}`,
+        `链接：${url}`,
+      ].join('\n')
+    : url
+  try {
+    await navigator.clipboard.writeText(text)
+    linkCopied.value = true
+    const msg = isDiagnostic ? '已复制节点诊断摘要' : '已复制节点链接'
+    toast.success(msg)
+    announce(msg)
+    if (linkCopiedTimer !== null)
+      window.clearTimeout(linkCopiedTimer)
+    linkCopiedTimer = window.setTimeout(() => {
+      linkCopiedTimer = null
+      linkCopied.value = false
+    }, 1800)
+  }
+  catch {
+    toast.error('复制失败，请手动复制地址栏链接')
+  }
+}
+
 function handleDetailKeydown(event: KeyboardEvent) {
   if (event.ctrlKey || event.metaKey || event.altKey)
     return
-  const target = event.target instanceof HTMLElement ? event.target : null
-  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable))
+  if (isEditableElement(event.target))
+    return
+  if (event.key === 'k' || event.key === 'K') {
+    if (switcherOpen.value) {
+      event.preventDefault()
+      closeSwitcher(true)
+      return
+    }
+    if (isOverlayBlockingShortcuts() || navNodeList.value.length <= 1)
+      return
+    event.preventDefault()
+    openSwitcher()
+    return
+  }
+  if (isOverlayBlockingShortcuts())
     return
   if (event.key === '[' && prevNode.value) {
     event.preventDefault()
@@ -109,10 +283,16 @@ onMounted(() => {
   financeBaseCurrency.value = financeHelper.getStoredFinanceCurrency(appStore.nodeCardCurrency)
   void ensureFinanceRates()
   window.addEventListener('keydown', handleDetailKeydown)
+  document.addEventListener('pointerdown', handleSwitcherPointerDown, true)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleDetailKeydown)
+  document.removeEventListener('pointerdown', handleSwitcherPointerDown, true)
+  if (linkCopiedTimer !== null) {
+    window.clearTimeout(linkCopiedTimer)
+    linkCopiedTimer = null
+  }
 })
 
 const formatBytes = (bytes: number) => formatBytesWithConfig(bytes, appStore.byteDecimals)
@@ -280,30 +460,97 @@ const lastReportText = computed(() => {
         <Icon icon="tabler:arrow-left" :width="15" :height="15" />
         <span>返回观测总览</span>
       </button>
-      <div v-if="prevNode || nextNode" class="flex items-center gap-1.5">
+      <div class="flex flex-wrap items-center gap-1.5">
         <button
-          type="button" class="ed-back-btn"
-          :disabled="!prevNode"
-          :aria-label="prevNode ? `上一节点：${prevNode.name}` : '无上一节点'"
-          @click="goToAdjacentNode(prevNode?.uuid)"
+          v-if="data"
+          type="button"
+          class="ed-back-btn"
+          :aria-label="linkCopied ? '已复制节点链接' : '复制节点链接（按住 Shift 复制诊断摘要）'"
+          :title="linkCopied ? '已复制' : '复制链接（Shift+点击复制诊断摘要）'"
+          @click="copyNodeLink"
         >
-          <Icon icon="tabler:chevron-left" :width="14" :height="14" />
-          <span class="hidden sm:inline">上一节点</span>
+          <Icon :icon="linkCopied ? 'tabler:check' : 'tabler:copy'" :width="14" :height="14" />
+          <span class="hidden sm:inline">{{ linkCopied ? '已复制' : '复制链接' }}</span>
         </button>
-        <button
-          type="button" class="ed-back-btn"
-          :disabled="!nextNode"
-          :aria-label="nextNode ? `下一节点：${nextNode.name}` : '无下一节点'"
-          @click="goToAdjacentNode(nextNode?.uuid)"
-        >
-          <span class="hidden sm:inline">下一节点</span>
-          <Icon icon="tabler:chevron-right" :width="14" :height="14" />
-        </button>
+        <div v-if="prevNode || nextNode" ref="switcherRootRef" class="relative flex items-center gap-1.5">
+          <button
+            type="button" class="ed-back-btn"
+            :disabled="!prevNode"
+            :aria-label="prevNode ? `上一节点：${prevNode.name}` : '无上一节点'"
+            :title="prevNode ? `${prevNode.name} ([)` : '无上一节点'"
+            @click="goToAdjacentNode(prevNode?.uuid)"
+          >
+            <Icon icon="tabler:chevron-left" :width="14" :height="14" />
+            <span class="hidden sm:inline">上一节点</span>
+          </button>
+          <button
+            ref="switcherTriggerRef"
+            type="button"
+            class="ed-switcher-pill tabular-nums"
+            :aria-expanded="switcherOpen"
+            aria-controls="lnl-node-switcher"
+            title="快速切换节点 (k)"
+            @click="toggleSwitcher"
+          >
+            {{ nodeIndex + 1 }} / {{ navNodeList.length }}
+          </button>
+          <button
+            type="button" class="ed-back-btn is-next"
+            :disabled="!nextNode"
+            :aria-label="nextNode ? `下一节点：${nextNode.name}` : '无下一节点'"
+            :title="nextNode ? `${nextNode.name} (])` : '无下一节点'"
+            @click="goToAdjacentNode(nextNode?.uuid)"
+          >
+            <span class="hidden sm:inline">下一节点</span>
+            <Icon icon="tabler:chevron-right" :width="14" :height="14" />
+          </button>
+          <div
+            v-if="switcherOpen"
+            id="lnl-node-switcher"
+            class="ed-switcher-popover"
+            role="dialog"
+            aria-label="快速切换节点"
+            @keydown="handleSwitcherKeydown"
+          >
+            <div class="ed-switcher-search">
+              <Icon icon="tabler:search" :width="13" :height="13" aria-hidden="true" />
+              <input
+                ref="switcherInputRef"
+                v-model="switcherQuery"
+                type="search"
+                aria-label="快速切换节点"
+                placeholder="搜索节点名称或地区..."
+              >
+            </div>
+            <div class="ed-switcher-list" role="listbox">
+              <button
+                v-for="(item, idx) in switcherMatches"
+                :key="item.uuid"
+                type="button"
+                role="option"
+                :aria-selected="item.uuid === nodeUuid"
+                class="ed-switcher-item"
+                :class="{ 'is-active': idx === switcherActiveIndex, 'is-current': item.uuid === nodeUuid }"
+                @mouseenter="switcherActiveIndex = idx"
+                @click="goToAdjacentNode(item.uuid)"
+              >
+                <span class="ed-switcher-dot" :class="item.online ? 'is-online' : 'is-offline'" aria-hidden="true" />
+                <span class="truncate flex-1 text-left">{{ item.name }}</span>
+                <small class="shrink-0 opacity-65">{{ getRegionDisplayName(item.region ?? '') }}</small>
+              </button>
+              <div v-if="switcherMatches.length === 0" class="px-2.5 py-3 text-center text-[11px] text-[var(--ed-muted)]">
+                无匹配节点
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
 
-    <div v-if="!nodesStore.initialized" class="ed-detail-loading" role="status">
-      正在载入节点详细指标...
+    <div v-if="!nodesStore.initialized" class="ed-detail-loading" role="status" aria-label="正在载入节点详细指标">
+      <span aria-hidden="true" />
+      <span aria-hidden="true" />
+      <span aria-hidden="true" />
     </div>
 
     <div v-else-if="!data" class="ed-detail-empty">
@@ -320,13 +567,21 @@ const lastReportText = computed(() => {
       <header class="ed-detail-head" data-vt="detail-header">
         <div class="ed-detail-title-group">
           <div class="ed-detail-badges">
-            <img
+            <button
               v-if="data.region?.trim()"
-              :src="getRegionFlagUrl(data.region)"
-              :alt="getRegionDisplayName(data.region)"
-              class="h-4 w-5 rounded-[2px] object-cover"
+              type="button"
+              class="ed-cycle-pill is-clickable inline-flex items-center gap-1.5"
+              :aria-label="`筛选地区：${getRegionDisplayName(data.region)}`"
+              @click="filterByRegion(data.region)"
             >
-            <span>{{ getRegionDisplayName(data.region) }}</span>
+              <img
+                :src="getRegionFlagUrl(data.region)"
+                :alt="getRegionDisplayName(data.region)"
+                class="h-3.5 w-4.5 rounded-[2px] object-cover"
+              >
+              <span>{{ getRegionDisplayName(data.region) }}</span>
+            </button>
+            <span v-else>{{ getRegionDisplayName(data.region) }}</span>
             <span class="ed-detail-dot">·</span>
             <span class="ed-detail-pill" :class="data.online ? 'is-online' : 'is-offline'">
               <i aria-hidden="true" />
@@ -340,14 +595,20 @@ const lastReportText = computed(() => {
           <h1 class="ed-serif">
             {{ data.name }}
           </h1>
-          <div class="flex flex-wrap items-center gap-1.5 text-[11.5px] text-[var(--ed-muted)]">
+          <div class="flex flex-wrap items-center gap-1.5 text-[11.5px] text-[var(--ed-muted)] tabular-nums">
             <span v-if="data.temp > 0">温度 {{ data.temp.toFixed(1) }} °C</span>
             <span>TCP {{ data.connections ?? 0 }} · UDP {{ data.connections_udp ?? 0 }}</span>
             <span>· 进程 {{ data.process ?? 0 }}</span>
-            <button v-if="data.group?.trim()" type="button" class="ed-cycle-pill cursor-pointer" @click="filterByGroup(data.group)">
-              分组：{{ data.group.split(';')[0] }}
+            <button
+              v-for="(grp, gIdx) in nodeGroups"
+              :key="`${grp}-${gIdx}`"
+              type="button"
+              class="ed-cycle-pill is-clickable"
+              @click="filterByGroup(grp)"
+            >
+              分组：{{ grp }}
             </button>
-            <button v-for="(tag, idx) in nodeTags" :key="`${tag}-${idx}`" type="button" class="ed-cycle-pill cursor-pointer" @click="filterByTag(tag)">
+            <button v-for="(tag, idx) in nodeTags" :key="`${tag}-${idx}`" type="button" class="ed-cycle-pill is-clickable" @click="filterByTag(tag)">
               #{{ tag }}
             </button>
             <span v-if="appStore.isLoggedIn && data.version" class="ed-cycle-pill">Agent {{ data.version }}</span>
@@ -539,30 +800,146 @@ const lastReportText = computed(() => {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .ed-back-btn:hover {
+  .ed-back-btn:hover:not(:disabled) {
     border-color: var(--ed-accent);
     background: color-mix(in srgb, var(--ed-accent) 6%, var(--ed-surface-raised));
     color: var(--ed-accent);
   }
 
-  .ed-back-btn:hover :deep(svg) {
+  .ed-back-btn:hover:not(:disabled) :deep(svg) {
     transform: translate3d(-3px, 0, 0);
+  }
+
+  .ed-back-btn.is-next:hover:not(:disabled) :deep(svg) {
+    transform: translate3d(3px, 0, 0);
+  }
+
+  .ed-switcher-pill:hover {
+    border-color: var(--ed-accent);
+    color: var(--ed-accent-text, var(--ed-accent-deep));
   }
 }
 
-.ed-back-btn:active {
+.ed-back-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.ed-back-btn:active:not(:disabled) {
   transform: scale(0.975);
 }
 
 .ed-back-btn:focus-visible,
-.ed-empty-btn:focus-visible {
+.ed-empty-btn:focus-visible,
+.ed-switcher-pill:focus-visible {
   outline: 2px solid var(--ed-accent);
   outline-offset: 2px;
 }
 
+.ed-switcher-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 0 11px;
+  border: 1px solid var(--ed-line);
+  border-radius: 999px;
+  background: var(--ed-surface-soft);
+  color: var(--ed-muted);
+  font: 600 11.5px/1 var(--font-num);
+  cursor: pointer;
+  transition:
+    border-color 150ms ease,
+    color 150ms ease,
+    background-color 150ms ease;
+}
+
+.ed-switcher-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: var(--lnl-z-dropdown, 105);
+  width: min(296px, calc(100vw - 24px));
+  padding: 8px;
+  border: 1px solid var(--ed-line-strong);
+  border-radius: 14px;
+  background: var(--ed-surface-raised);
+  box-shadow: 0 18px 42px rgba(20, 20, 19, 0.14);
+  color: var(--ed-ink);
+}
+
+.ed-switcher-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  margin-bottom: 6px;
+  border: 1px solid var(--ed-line);
+  border-radius: 9px;
+  background: var(--ed-surface-soft);
+  color: var(--ed-muted);
+}
+
+.ed-switcher-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ed-ink);
+  font-size: 12px;
+}
+
+.ed-switcher-list {
+  display: grid;
+  max-height: 240px;
+  gap: 2px;
+  overflow-y: auto;
+}
+
+.ed-switcher-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ed-ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ed-switcher-item.is-active {
+  background: var(--ed-accent-tint);
+}
+
+.ed-switcher-item.is-current {
+  color: var(--ed-accent-text, var(--ed-accent-deep));
+  font-weight: 600;
+}
+
+.ed-switcher-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+}
+
+.ed-switcher-dot.is-online {
+  background: var(--ed-sage);
+}
+
+.ed-switcher-dot.is-offline {
+  background: var(--ed-crimson);
+}
+
 @media (pointer: coarse) {
   .ed-back-btn,
-  .ed-empty-btn {
+  .ed-empty-btn,
+  .ed-switcher-pill {
     min-height: 44px;
   }
 }
@@ -632,10 +1009,10 @@ const lastReportText = computed(() => {
 
 .ed-detail-remark {
   margin: 10px 0 0;
-  padding: 8px 12px;
-  border-left: 3px solid var(--ed-accent);
-  border-radius: 0 8px 8px 0;
+  padding: 9px 14px;
+  border-radius: 10px;
   background: color-mix(in srgb, var(--ed-accent-tint) 65%, var(--ed-surface-soft));
+  box-shadow: inset 3px 0 0 var(--ed-accent);
   color: var(--ed-ink-soft);
   font-size: 13.5px;
 }
@@ -871,11 +1248,61 @@ const lastReportText = computed(() => {
   font-size: 13px;
 }
 
-.ed-detail-loading,
+.ed-detail-loading {
+  display: grid;
+  min-height: calc(100svh - 140px);
+  grid-template-rows: 96px 140px minmax(360px, 1fr);
+  gap: 18px;
+}
+
+.ed-detail-loading span {
+  border: 1px solid var(--ed-line);
+  border-radius: 14px;
+  background: linear-gradient(
+    90deg,
+    var(--ed-surface-soft) 0%,
+    var(--ed-surface-raised) 50%,
+    var(--ed-surface-soft) 100%
+  );
+  background-size: 200% 100%;
+  animation: ed-detail-shimmer 1.8s ease-in-out infinite;
+}
+
+@keyframes ed-detail-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.ed-detail.is-motion-reduced .ed-detail-loading span {
+  animation: none;
+}
+
 .ed-detail-empty {
   padding: 64px 0;
   text-align: center;
   color: var(--ed-muted);
+}
+
+.ed-cycle-pill.is-clickable {
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    color 140ms ease,
+    transform 120ms var(--ed-ease-reveal);
+}
+
+.ed-cycle-pill.is-clickable:focus-visible {
+  outline: 2px solid var(--ed-accent);
+  outline-offset: 2px;
+}
+
+.ed-cycle-pill.is-clickable:active {
+  transform: scale(0.96);
 }
 
 .ed-empty-btn {
@@ -887,10 +1314,20 @@ const lastReportText = computed(() => {
   cursor: pointer;
   transition:
     border-color 150ms ease,
-    color 150ms ease;
+    color 150ms ease,
+    transform 120ms var(--ed-ease-reveal);
+}
+
+.ed-empty-btn:active {
+  transform: scale(0.97);
 }
 
 @media (hover: hover) and (pointer: fine) {
+  .ed-cycle-pill.is-clickable:hover {
+    border-color: var(--ed-accent);
+    background: var(--ed-accent-tint);
+  }
+
   .ed-empty-btn:hover {
     border-color: var(--ed-accent);
     color: var(--ed-accent);

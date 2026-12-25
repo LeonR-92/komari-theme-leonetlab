@@ -89,7 +89,8 @@ test('keeps cleared and custom Ping intent through refresh and missing ranges', 
   await page.getByRole('tab', { name: '1 小时', exact: true }).click()
   await expect(probes).toHaveCount(2)
   await probes.first().click()
-  await probes.first().click()
+  await expect(probes.first()).toHaveAttribute('aria-pressed', 'true')
+  await probes.first().press('Enter')
   missingFirst = false
   await page.getByRole('tab', { name: '6 小时', exact: true }).click()
   await expect(probes).toHaveCount(3)
@@ -145,8 +146,8 @@ test('recovers a foreground Ping error during quiet background refresh', async (
   await expect(page.getByText('Fixture ordinary failure', { exact: true })).toHaveCount(0)
 })
 
-test('preserves legend clearing and pauses Ping requests while hidden', async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== 'chromium-desktop', 'One engine covers ECharts event ownership and the visibility gate.')
+test('preserves cleared Ping probes and pauses Ping requests while hidden', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium-desktop', 'One engine covers Ping clearing state and the visibility gate.')
   let statsRequests = 0
   await page.addInitScript(() => {
     const interval = window.setInterval.bind(window)
@@ -159,43 +160,14 @@ test('preserves legend clearing and pauses Ping requests while hidden', async ({
   await page.goto('/')
   await page.getByRole('button', { name: /延迟.+查看 Tokyo Fixture Ping 详情/ }).click()
   await expect(page.locator('.lnl-ping-chart canvas')).toBeVisible()
-  const ids = await page.locator('.lnl-ping-probe').evaluateAll(elements => elements.map(element => element.getAttribute('data-ping-task-id')!))
-  const found = await page.evaluate(async (ids) => {
-    interface ChartVNode {
-      component?: {
-        exposed?: { root?: { value?: Element }, dispatchAction?: (action: { type: string, name: string }) => void }
-        subTree?: ChartVNode
-      }
-      children?: ChartVNode[]
-      suspense?: { activeBranch?: ChartVNode }
-    }
-    // Use vue-echarts' exposed dispatch API rather than relying on canvas pixel coordinates.
-    const root = document.querySelector('#app') as Element & { _vnode: ChartVNode }
-    const stack = [root._vnode]
-    while (stack.length) {
-      const node = stack.pop()!
-      const api = node.component?.exposed
-      if (api?.dispatchAction && api.root?.value?.closest('.lnl-ping-chart')) {
-        for (const id of ids) {
-          api.dispatchAction({ type: 'legendToggleSelect', name: id })
-          await new Promise(resolve => requestAnimationFrame(resolve))
-        }
-        return true
-      }
-      if (node.component?.subTree)
-        stack.push(node.component.subTree)
-      if (Array.isArray(node.children))
-        stack.push(...node.children.filter(child => child && typeof child === 'object'))
-      if (node.suspense?.activeBranch)
-        stack.push(node.suspense.activeBranch)
-    }
-    return false
-  }, ids)
-  expect(found).toBe(true)
+  await page.getByRole('button', { name: '清空', exact: true }).click()
   await expect(page.locator('.lnl-ping-probe[aria-pressed="true"]')).toHaveCount(0)
+  await expect(page.locator('.lnl-ping-chart canvas')).toBeHidden()
+  await expect(page.getByText('已取消勾选所有探测线路')).toBeVisible()
   const beforeRefresh = statsRequests
   await expect.poll(() => statsRequests).toBeGreaterThan(beforeRefresh)
   await expect(page.locator('.lnl-ping-probe[aria-pressed="true"]')).toHaveCount(0)
+  await expect(page.locator('.lnl-ping-chart canvas')).toBeHidden()
 
   await page.evaluate(() => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
@@ -210,6 +182,10 @@ test('preserves legend clearing and pauses Ping requests while hidden', async ({
   })
   await expect.poll(() => statsRequests).toBeGreaterThan(hiddenRequests)
   await expect(page.locator('.lnl-ping-probe[aria-pressed="true"]')).toHaveCount(0)
+
+  await page.getByRole('button', { name: '显示全部线路', exact: true }).click()
+  await expect(page.locator('.lnl-ping-probe[aria-pressed="true"]')).toHaveCount(3)
+  await expect(page.locator('.lnl-ping-chart canvas')).toBeVisible()
 })
 
 test('aborts visitor lookup without fallback work after component unmount', async ({ page }, testInfo) => {

@@ -809,6 +809,7 @@ test('bounds steady globe rendering and removes the animated ocean canvas', asyn
       widthWrites: (window as unknown as { __lnlRenderCounters: { widthWrites: number } }).__lnlRenderCounters.widthWrites,
       heightWrites: (window as unknown as { __lnlRenderCounters: { heightWrites: number } }).__lnlRenderCounters.heightWrites,
       dpr: canvas && canvas.clientWidth > 0 ? canvas.width / canvas.clientWidth : 0,
+      pixels: canvas ? canvas.width * canvas.height : 0,
       oceanCanvases: document.querySelectorAll('.lnl-data-ocean').length,
       depthPlanes: document.querySelectorAll('.lnl-background-depth').length,
     }
@@ -818,7 +819,8 @@ test('bounds steady globe rendering and removes the animated ocean canvas', asyn
   expect(metrics.widthWrites).toBe(0)
   expect(metrics.heightWrites).toBe(0)
   expect(metrics.dpr).toBeGreaterThanOrEqual(0.98)
-  expect(metrics.dpr).toBeLessThanOrEqual((mobile ? 1.25 : 1.75) + 0.02)
+  expect(metrics.dpr).toBeLessThanOrEqual(2 + 0.02)
+  expect(metrics.pixels).toBeLessThanOrEqual((mobile ? 480_000 : 820_000) * 1.05)
   expect(metrics.oceanCanvases).toBe(0)
   expect(metrics.depthPlanes).toBe(0)
 

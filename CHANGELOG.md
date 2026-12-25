@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.7.2 — 2026-12-26
+
+- **License Migration**:
+  - Switched project license from MIT to **MIT + NO CLAUDE License (`MITNC-1.0` / `LicenseRef-MITNC-1.0`)** from [`the-shop/mitnc`](https://github.com/the-shop/mitnc) while preserving upstream Komari Emerald (MIT) and bundled font (SIL OFL 1.1) notices. Updated `package.json` (`"SEE LICENSE IN LICENSE"`), bundled root `LICENSE` into the release ZIP, and added `public/robots.txt` Claude/Anthropic crawler opt-out rules.
+- **Chart Refresh Animations, Ping Probe Selection & Globe Region Filter**:
+  - Added explicit high-DPI `devicePixelRatio` initialization (`min(dpr, 3)`) on `VChart` instances (`LoadChart.vue`, `PingChart.vue`, `NodeEarthMaps.vue`).
+  - Enabled smooth ECharts draw & live-update animations across desktop, mobile, and tablet; added manual refresh `forceRefresh` cache bypass with left-to-right redraw sweep and independent realtime spinning feedback.
+  - Drove `PingChart` ECharts series directly from `selectedTasks.value`, eliminating internal legend desync; auto-normalized full selection back to `'all'`, ignored double-click 2nd click in `toggleTask`, added `420ms` touch long-press Solo mode alongside double-click/Alt+Click/Shift+Click, added `独显`/`恢复全部` controls, kept `<ChartViewport v-show>` mounted to avoid Empty-state remount flash, and stabilized the `全选`/`清空` thumb on indeterminate states.
+  - Prevented `NodeEarthGlobe.vue` pointer capture on `.lnl-earth-readout` clicks/taps so the region filter button fires reliably across mouse and touch devices. Added readout hover bridge, announcer feedback, clean readout close, persistent `.is-filtered` marker highlight, and sticky-header `scroll-margin-top` clearance.
+- **Mobile & Tablet (iOS / Android) Retina Sharpness & Smooth Transitions**:
+  - Raised COBE globe pixel budgets (`MOBILE_PIXEL_BUDGET = 480_000`, `DESKTOP_PIXEL_BUDGET = 820_000`, `hardCap = 2`, `mapSamples = 5600/7600`), snapped projected overlays to device pixels, disabled `backdrop-filter` readbacks on mobile `.lnl-earth-count`, paused `.lnl-background-ocean` animation on `isMobileLike`, disabled dark SVG gauge `drop-shadow` on coarse/tablet viewports, added `-webkit-text-size-adjust: 100%`, changed `lnl-ping-dialog-in` / `ping-chart-in` end keyframes to `transform: none`, lightened mobile/tablet frost, paused pulse dots during transitions, and capped mobile shell-morph VT slots to `4` with snappier `440ms` duration (keeping same-shell `680ms` reveal untouched).
+- **Dual-Shell Connectivity, Shortcuts, WCAG AA Contrast & Stability Hardening**:
+  - Added shared `useFilteredNodes` & `useAnnouncer` composables fixing emoji region filtering (`🇯🇵` → `JP`) and localized region search (`日本`), exact tag matching (`parseTags`), non-name list 3-state sort (`desc → asc → null`), unified card sort options with direction toggle, contextual zero-result empty states, and URL query sync.
+  - Added `?` keyboard shortcuts dialog (`ShortcutHelpDialog.vue`), global `r`/`v`/`?` shortcuts, `k` quick node switcher and copy link/diagnostic snapshot on detail pages, context-aware `[`/`]` node navigation, multi-group/region drill-down links, PingDialog → detail jump, Editorial standalone finance popover, semantic `<RouterLink>` cards/rows & `role="columnheader"` `aria-sort`, non-nested globe markup, `VisitorInfoCard` copy IP, `DataTooltip` `aria-describedby`, `AppearancePopover` roving arrow keys, Skip-to-Main-Content link, and decoupled `BackTop`.
+  - Lifted `--ed-subtle`, added `--ed-accent-text`, darkened Terracotta `--ed-accent-deep`, fixed dark `.ed-tag-hidden`, and darkened Observatory light `aurora`/`amber` accents for ≥ 4.5:1 WCAG AA contrast. Removed global `.node-info button { border-radius: ... !important; }`, added `tabular-nums` across live numeric readouts, and tuned asymmetric enter/leave curves and coarse-pointer 44px touch targets.
+  - Fixed System Temperature X-axis alignment in `LoadChart.vue`, staggered Ping partial-loss phantom null rows, 5-second static history recomputes, `-32602` 60s fallback TTL, Go zero-time (`0001-01-01`) & sub-ULP interval guards (`recordHelper.ts`, `gpuHistory.ts`, `useNodePingStats.ts`), half-open WebSocket close & reconnect state clobbering (`rpc.ts`, `init.ts`), 3D globe mounting after direct `/instance/:id` → `/` navigation, `webglcontextlost` recovery, per-frame COBE `:root` thrashing, Vue scoped `@keyframes` hashing breaking fallback wipe `animationend`, and `AbortController` timeouts through `response.json()`.
+
+
 ## 1.7.1 — 2026-12-21
 
 - **Komari `1.6.2` / `1.7.0+` Compatibility & Telemetry Fidelity**:

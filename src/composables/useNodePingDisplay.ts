@@ -60,7 +60,7 @@ export function useNodePingDisplay(
         loss: null,
       }
     }
-    const samples = Object.values(node?.ping ?? {})
+    const samples = Object.values(node?.ping ?? {}).filter(sample => sample && typeof sample === 'object')
     const latency = samples
       .map(sample => sample.latest)
       .filter(value => Number.isFinite(value) && value >= 0)
@@ -182,6 +182,8 @@ export function useNodePingDisplay(
   })
 
   const probeBreakdown = computed(() => {
+    if (!resolvedNode.value?.online)
+      return ''
     const pingMap = resolvedNode.value?.ping
     if (!pingMap || typeof pingMap !== 'object')
       return ''

@@ -270,7 +270,7 @@ onUnmounted(() => {
   display: flex;
   justify-content: space-between;
   color: var(--intro-muted);
-  font: 9px/1.4 var(--font-mono);
+  font: 10px/1.4 var(--font-mono);
   letter-spacing: 0.14em;
 }
 
@@ -279,7 +279,7 @@ onUnmounted(() => {
 }
 .lnl-intro-bottom {
   bottom: calc(var(--lnl-safe-bottom, env(safe-area-inset-bottom, 0px)) + 14px);
-  font-size: 8px;
+  font-size: 9.5px;
 }
 
 .lnl-intro-scene {
@@ -319,7 +319,7 @@ onUnmounted(() => {
   background: color-mix(in srgb, var(--intro-bg) 92%, transparent);
   box-shadow: 0 12px 32px color-mix(in srgb, var(--intro-bg) 55%, transparent);
   color: var(--intro-muted);
-  font: 7px/1 var(--font-mono);
+  font: 9.5px/1 var(--font-mono);
   letter-spacing: 0.11em;
 }
 
@@ -360,7 +360,7 @@ onUnmounted(() => {
 }
 .lnl-intro-copy > span,
 .lnl-intro-copy > p {
-  font: 9px/1.6 var(--font-mono);
+  font: 10px/1.6 var(--font-mono);
   letter-spacing: 0.13em;
 }
 .lnl-intro-copy > span {
@@ -415,7 +415,7 @@ onUnmounted(() => {
 }
 .lnl-intro-telemetry dt {
   color: var(--intro-muted);
-  font: 7px var(--font-mono);
+  font: 9.5px var(--font-mono);
   letter-spacing: 0.12em;
 }
 .lnl-intro-telemetry dd {
@@ -483,7 +483,7 @@ onUnmounted(() => {
   border-radius: var(--lnl-radius-control);
   background: color-mix(in srgb, var(--intro-bg) 78%, transparent);
   color: var(--intro-muted);
-  font: 9px/1 var(--font-mono);
+  font: 10px/1 var(--font-mono);
   letter-spacing: 0.12em;
   cursor: pointer;
   transition:
@@ -492,7 +492,13 @@ onUnmounted(() => {
     background-color 150ms ease,
     transform 120ms var(--lnl-ease-out);
 }
-.lnl-intro-skip:hover,
+@media (hover: hover) and (pointer: fine) {
+  .lnl-intro-skip:hover {
+    border-color: var(--intro-accent);
+    background: color-mix(in srgb, var(--intro-accent) 10%, var(--intro-bg));
+    color: var(--intro-accent);
+  }
+}
 .lnl-intro-skip:focus-visible {
   border-color: var(--intro-accent);
   background: color-mix(in srgb, var(--intro-accent) 10%, var(--intro-bg));
@@ -664,7 +670,7 @@ onUnmounted(() => {
   }
   .lnl-intro-copy > span,
   .lnl-intro-copy > p {
-    font-size: 7px;
+    font-size: 9.5px;
   }
   .lnl-intro-telemetry {
     grid-column: 1;

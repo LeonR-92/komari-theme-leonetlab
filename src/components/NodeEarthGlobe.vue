@@ -18,6 +18,7 @@ import {
 } from '@vueuse/core'
 import createGlobe from 'cobe'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useAnnouncer } from '@/composables/useAnnouncer'
 import { EDITORIAL_ACCENT_COLORS, EDITORIAL_THEME_COLORS, PALETTE_ACCENT_COLORS, PALETTE_THEME_COLORS, useAppStore } from '@/stores/app'
 import { useNodesStore } from '@/stores/nodes'
 import { getCoordByCode, getCountryCodeFromRegion } from '@/utils/geoHelper'
@@ -45,6 +46,7 @@ const props = defineProps<{
 const globeProbe = getGlobeProbe()
 
 const appStore = useAppStore()
+const { announce } = useAnnouncer()
 const nodesStore = useNodesStore()
 
 const displayNodes = computed(() => props.nodes ?? nodesStore.earthNodes)
@@ -121,9 +123,12 @@ const INERTIA_VELOCITY_EPSILON = 2e-5
 const ORIENTATION_DAMPING_TAU_MS = 48
 const INERTIA_DECAY_TAU_MS = 210
 
-function toggleRegionFilter(code: string): void {
-  appStore.nodeRegionFilter = appStore.nodeRegionFilter === code ? '' : code
-  if (appStore.nodeRegionFilter) {
+function toggleRegionFilter(code: string, displayName?: string): void {
+  const nextCode = appStore.nodeRegionFilter === code ? '' : code
+  appStore.nodeRegionFilter = nextCode
+  resetRegionInteraction()
+  announce(nextCode ? `已筛选 ${displayName || code} 地区节点` : '已清除地区筛选')
+  if (nextCode) {
     const section = document.querySelector('.ed-nodes-section, .node-info')
     section?.scrollIntoView({ behavior: prefersReducedMotion.value ? 'auto' : 'smooth', block: 'start' })
   }
@@ -174,16 +179,16 @@ function shouldKeepStaticRedraw(): boolean {
   return now < staticRedrawUntil
 }
 
-const DESKTOP_PIXEL_BUDGET = 650_000
-const MOBILE_PIXEL_BUDGET = 220_000
+const DESKTOP_PIXEL_BUDGET = 820_000
+const MOBILE_PIXEL_BUDGET = 480_000
 
 // COBE 的填充成本取决于画布物理像素而非 CSS 尺寸。按实际地球尺寸
-// 分配像素预算，并向下量化为 0.25 档，避免高 DPR 手机和笔记本持续满载。
+// 分配像素预算，并向下量化为 0.25 档，兼顾 Retina 清晰度与功耗上限。
 function getAdaptiveDpr(width: number, height: number): number {
   if (typeof window === 'undefined')
     return 1
   const mobile = lowPowerProfile.value
-  const hardCap = mobile ? 1.25 : 1.75
+  const hardCap = 2
   const pixelBudget = mobile ? MOBILE_PIXEL_BUDGET : DESKTOP_PIXEL_BUDGET
   const area = Math.max(1, width * height)
   const raw = Math.max(1, Math.min(window.devicePixelRatio || 1, hardCap, Math.sqrt(pixelBudget / area)))
@@ -380,9 +385,12 @@ function syncClusterOverlayPosition(
   const side = openToLeft ? 'left' : 'right'
 
   const previousPosition = overlayPositionCache.get(el)
-  if (!previousPosition || Math.abs(previousPosition.x - xPx) >= 0.25 || Math.abs(previousPosition.y - yPx) >= 0.25) {
-    el.style.transform = `translate3d(${xPx}px, ${yPx}px, 0)`
-    overlayPositionCache.set(el, { x: xPx, y: yPx })
+  const snapDpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1
+  const snappedX = Math.round(xPx * snapDpr) / snapDpr
+  const snappedY = Math.round(yPx * snapDpr) / snapDpr
+  if (!previousPosition || Math.abs(previousPosition.x - snappedX) >= 0.25 || Math.abs(previousPosition.y - snappedY) >= 0.25) {
+    el.style.transform = `translate3d(${snappedX}px, ${snappedY}px, 0)`
+    overlayPositionCache.set(el, { x: snappedX, y: snappedY })
   }
   setStyleValue(el, '--lnl-cobe-visible', String(markerVisibility))
   setDatasetValue(el, 'visibilitySource', 'projection')
@@ -494,7 +502,6 @@ function bindClusterOverlayRef(code: string): (el: Element | ComponentPublicInst
 
 const markers = computed<Marker[]>(() => {
   return regionClusters.value.map(cluster => ({
-    id: cluster.code,
     location: cluster.coord,
     size: showMarkers.value ? 0.018 : 0,
   }))
@@ -594,7 +601,7 @@ function buildInitialOptions(): COBEOptions {
     theta,
     dark: colors.dark,
     diffuse: 1.2,
-    mapSamples: lowPowerProfile.value ? 4200 : 7200,
+    mapSamples: lowPowerProfile.value ? 5600 : 7600,
     mapBrightness: colors.mapBrightness,
     mapBaseBrightness: colors.mapBaseBrightness,
     baseColor: colors.baseColor,
@@ -767,7 +774,7 @@ const { pause: pauseRaf, resume: resumeRaf } = useRafFn(
       ) {
         if (!shouldAutoRotate.value && shouldKeepStaticRedraw())
           updateGlobeFrame()
-        if (!isPointerDown && !shouldAutoRotate.value && !hasPendingOrientationMotion())
+        if (!isPointerDown && !shouldAnimateAutoRotation() && !hasPendingOrientationMotion())
           syncRafState()
         return
       }
@@ -782,12 +789,16 @@ const { pause: pauseRaf, resume: resumeRaf } = useRafFn(
   { immediate: false, fpsLimit: globeFpsLimit },
 )
 
+function shouldAnimateAutoRotation(): boolean {
+  return shouldAutoRotate.value
+    && (interactionRotationScale > INTERACTION_ROTATION_EPSILON || interactionRotationSettling())
+}
+
 function syncRafState() {
   if (!globe)
     return
 
-  const shouldAnimateRotation = shouldAutoRotate.value
-    && (interactionRotationScale > INTERACTION_ROTATION_EPSILON || interactionRotationSettling())
+  const shouldAnimateRotation = shouldAnimateAutoRotation()
   const shouldSettleMotion = shouldRender.value && hasPendingOrientationMotion()
   if ((documentVisibility.value === 'visible' && isPointerDown) || (shouldRender.value && shouldAnimateRotation) || shouldSettleMotion) {
     rafAnimating.value = true
@@ -849,7 +860,21 @@ function stopGlobe() {
   unwrapCobeCanvas()
 }
 
+function handleWebglContextLost(event: Event) {
+  event.preventDefault()
+  pauseRaf()
+}
+
+function handleWebglContextRestored() {
+  if (!canvasRef.value)
+    return
+  stopGlobe()
+  startGlobe()
+}
+
 onMounted(() => {
+  canvasRef.value?.addEventListener('webglcontextlost', handleWebglContextLost)
+  canvasRef.value?.addEventListener('webglcontextrestored', handleWebglContextRestored)
   window.addEventListener('leonetlab:theme-transition-start', handleThemeTransitionStart)
   window.addEventListener('leonetlab:theme-transition-end', handleThemeTransitionEnd)
   window.addEventListener('blur', handleInteractionInterrupted)
@@ -864,6 +889,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  canvasRef.value?.removeEventListener('webglcontextlost', handleWebglContextLost)
+  canvasRef.value?.removeEventListener('webglcontextrestored', handleWebglContextRestored)
   window.removeEventListener('leonetlab:theme-transition-start', handleThemeTransitionStart)
   window.removeEventListener('leonetlab:theme-transition-end', handleThemeTransitionEnd)
   window.removeEventListener('blur', handleInteractionInterrupted)
@@ -1067,6 +1094,8 @@ watch(shouldRender, () => {
 function onPointerDown(e: PointerEvent) {
   if (!interactive.value || activePointerId !== null || (e.pointerType === 'mouse' && e.button !== 0))
     return
+  if ((e.target as HTMLElement | null)?.closest('.lnl-earth-readout'))
+    return
 
   activePointerId = e.pointerId
   activePointerType = e.pointerType || 'mouse'
@@ -1148,7 +1177,7 @@ function onPointerMove(e: PointerEvent) {
   syncRafState()
 }
 function onPointerUp(e: PointerEvent) {
-  if (!interactive.value || e.pointerId !== activePointerId)
+  if (e.pointerId !== activePointerId)
     return
 
   const didDrag = pointerDragged
@@ -1206,14 +1235,26 @@ function handleDocumentVisibilityChange() {
     finishPointerInteraction()
 }
 
+watch(interactive, (enabled) => {
+  if (!enabled) {
+    finishPointerInteraction()
+    resetRegionInteraction()
+  }
+})
+
 function handleFlagError(event: Event) {
   const image = event.currentTarget as HTMLImageElement
   if (image.dataset.retry !== '1') {
     image.dataset.retry = '1'
-    const retryUrl = new URL(image.src)
-    retryUrl.searchParams.set('retry', '1')
-    image.src = retryUrl.href
-    return
+    try {
+      const retryUrl = new URL(image.src, window.location.href)
+      retryUrl.searchParams.set('retry', '1')
+      image.src = retryUrl.href
+      return
+    }
+    catch {
+      // Malformed URL falls through to hiding the flag image.
+    }
   }
   image.hidden = true
 }
@@ -1467,11 +1508,12 @@ const offlineServers = computed(() => totalServers.value - onlineServers.value)
     </div>
 
     <template v-for="(cluster, clusterIndex) in showMarkers ? regionClusters : []" :key="cluster.code">
-      <button
+      <div
         :ref="bindClusterOverlayRef(cluster.code)"
-        type="button"
+        role="button"
+        tabindex="0"
         class="lnl-earth-overlay absolute -top-3.5 left-0"
-        :class="{ 'is-active': activeRegionCode === cluster.code }"
+        :class="{ 'is-active': activeRegionCode === cluster.code, 'is-filtered': appStore.nodeRegionFilter === cluster.code }"
         :style="{ '--lnl-marker-index': clusterIndex }"
         :aria-label="`${cluster.displayName}（${cluster.code}）：${cluster.onlineServers}/${cluster.servers} 台在线，查看地区负载`"
         :aria-expanded="activeRegionCode === cluster.code"
@@ -1480,6 +1522,8 @@ const offlineServers = computed(() => totalServers.value - onlineServers.value)
         @focus="handleRegionFocus(cluster.code)"
         @blur="handleRegionBlur($event, cluster.code)"
         @click.stop="handleRegionClick($event, cluster.code)"
+        @keydown.enter.self.prevent="handleRegionClick($event as unknown as MouseEvent, cluster.code)"
+        @keydown.space.self.prevent="handleRegionClick($event as unknown as MouseEvent, cluster.code)"
       >
         <span class="lnl-earth-flag absolute -bottom-2 -left-2 z-3" aria-hidden="true">
           <span>{{ cluster.code }}</span>
@@ -1524,14 +1568,15 @@ const offlineServers = computed(() => totalServers.value - onlineServers.value)
               type="button"
               class="lnl-earth-readout-filter"
               :class="{ 'is-active': appStore.nodeRegionFilter === cluster.code }"
-              @click.stop="toggleRegionFilter(cluster.code)"
+              @pointerdown.stop
+              @click.stop="toggleRegionFilter(cluster.code, cluster.displayName)"
             >
               <span>{{ appStore.nodeRegionFilter === cluster.code ? '清除该地区筛选' : '筛选该地区节点' }}</span>
               <span aria-hidden="true">{{ appStore.nodeRegionFilter === cluster.code ? '×' : '→' }}</span>
             </button>
           </div>
         </Transition>
-      </button>
+      </div>
     </template>
 
     <div
@@ -1755,8 +1800,12 @@ const offlineServers = computed(() => totalServers.value - onlineServers.value)
     visibility 0s linear var(--lnl-motion-fast, 180ms);
 }
 
-.node-earth-globe.is-rendering .lnl-earth-overlay[data-front='true'] {
+.node-earth-globe.is-rendering .lnl-earth-overlay[data-front='true']:not(.is-active) {
   will-change: transform, opacity;
+}
+
+.node-earth-globe.is-rendering .lnl-earth-overlay.is-active {
+  will-change: auto;
 }
 
 .lnl-earth-overlay::before {
@@ -1780,6 +1829,14 @@ const offlineServers = computed(() => totalServers.value - onlineServers.value)
 
 .lnl-earth-overlay.is-active {
   z-index: 30;
+}
+
+.lnl-earth-overlay.is-filtered .lnl-earth-flag,
+.lnl-earth-overlay.is-filtered .lnl-earth-count {
+  border-color: var(--lnl-green);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--lnl-green) 42%, transparent),
+    0 6px 20px color-mix(in srgb, var(--lnl-green) 20%, rgb(0 0 0 / 16%));
 }
 
 .node-earth-globe.has-region-readout .lnl-earth-overlay:not(.is-active) {
@@ -1847,6 +1904,28 @@ const offlineServers = computed(() => totalServers.value - onlineServers.value)
   > :not(.lnl-earth-readout) {
   animation: dashboard-marker-in 520ms calc(90ms + var(--lnl-marker-index, 0) * 45ms) cubic-bezier(0.16, 1, 0.3, 1)
     backwards;
+}
+
+@media (pointer: coarse), (max-width: 1024px) {
+  .lnl-earth-count {
+    background: color-mix(in srgb, var(--background) 93%, transparent);
+    backdrop-filter: none;
+  }
+}
+
+.lnl-earth-readout::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -28px;
+  width: 28px;
+  background: transparent;
+}
+
+.lnl-earth-overlay[data-side='left'] .lnl-earth-readout::before {
+  right: -28px;
+  left: auto;
 }
 
 .lnl-earth-readout {

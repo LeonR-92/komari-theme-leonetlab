@@ -13,6 +13,10 @@ const showIcp = computed(() => appStore.icpEnabled && appStore.icpNumber)
 const showPolice = computed(() => appStore.policeEnabled && appStore.policeNumber)
 const showFiling = computed(() => showIcp.value || showPolice.value)
 
+function openShortcutHelp() {
+  window.dispatchEvent(new CustomEvent('komari-observatory:open-shortcuts'))
+}
+
 onMounted(() => {
   void appStore.loadServerVersion()
 })
@@ -39,6 +43,11 @@ onMounted(() => {
         <span>v{{ buildVersion }}</span>
         · based on
         <a href="https://github.com/Tokinx/komari-theme-emerald" target="_blank" rel="noopener noreferrer">Komari Emerald</a>
+        ·
+        <button type="button" class="inline-flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground cursor-pointer" @click="openShortcutHelp">
+          <kbd class="rounded border border-border px-1 py-px font-mono text-[10px] leading-none">?</kbd>
+          <span>快捷键</span>
+        </button>
       </p>
     </div>
   </footer>

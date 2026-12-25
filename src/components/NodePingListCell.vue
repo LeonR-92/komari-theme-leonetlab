@@ -18,10 +18,10 @@ const {
 </script>
 
 <template>
-  <div class="group flex flex-col gap-[1px] pr-4" :class="!props.online && 'opacity-45 grayscale'">
+  <div class="group flex flex-col gap-[1px] pr-4 transition-transform duration-150 active:scale-[0.98]" :class="!props.online && 'opacity-45 grayscale'">
     <div data-node-ping-panel="latency" class="group/panel relative items-center gap-1 opacity-90 hover:opacity-100">
       <div
-        class="grid h-[6px] cursor-auto items-stretch gap-[1px] transition-transform"
+        class="grid h-[6px] items-stretch gap-[1px] transition-transform"
         :style="{ gridTemplateColumns: `repeat(${latencyRenderBars.length}, minmax(0, 1fr))` }"
       >
         <DataTooltip
@@ -39,7 +39,7 @@ const {
     </div>
     <div data-node-ping-panel="loss" class="group/panel relative items-center gap-1 opacity-90 hover:opacity-100">
       <div
-        class="grid h-[6px] cursor-auto items-stretch gap-[1px] transition-transform"
+        class="grid h-[6px] items-stretch gap-[1px] transition-transform"
         :style="{ gridTemplateColumns: `repeat(${lossRenderBars.length}, minmax(0, 1fr))` }"
       >
         <DataTooltip

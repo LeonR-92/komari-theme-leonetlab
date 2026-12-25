@@ -92,16 +92,20 @@ function getSharedPingRecordsEntry(hours: number): SharedPingRecordsEntry {
   return nextEntry
 }
 
+const MIN_VALID_PING_EPOCH_MS = Date.UTC(1971, 0, 1)
+
 function buildRecordsByClient(records: PingRecord[]): Map<string, PingRecord[]> {
   const grouped = new Map<string, Array<{ record: PingRecord, timestamp: number }>>()
 
   for (const record of records) {
-    if (!record.client)
+    if (!record || typeof record !== 'object' || !record.client)
       continue
 
     const timestamp = Date.parse(record.time)
+    if (!Number.isFinite(timestamp) || timestamp < MIN_VALID_PING_EPOCH_MS)
+      continue
     const clientRecords = grouped.get(record.client) ?? []
-    clientRecords.push({ record, timestamp: Number.isFinite(timestamp) ? timestamp : 0 })
+    clientRecords.push({ record, timestamp })
     grouped.set(record.client, clientRecords)
   }
 
@@ -131,7 +135,7 @@ async function loadSharedPingRecords(entry: SharedPingRecordsEntry, hours: numbe
       })
 
       entry.data.value = {
-        recordsByClient: buildRecordsByClient(result?.records ?? []),
+        recordsByClient: buildRecordsByClient(Array.isArray(result?.records) ? result.records : []),
         statsByClient: new Map(),
       }
       entry.lastFetchedAt = Date.now()
@@ -259,7 +263,7 @@ function buildPingHistory(records: PingRecord[], hours = 1): NodePingHistoryPoin
       const timestamp = Date.parse(record.time)
       return { ...record, timestamp }
     })
-    .filter(record => Number.isFinite(record.timestamp))
+    .filter(record => Number.isFinite(record.timestamp) && record.timestamp >= MIN_VALID_PING_EPOCH_MS)
     .sort((left, right) => left.timestamp - right.timestamp)
 
   if (!sortedRecords.length)

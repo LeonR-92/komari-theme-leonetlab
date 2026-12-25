@@ -39,7 +39,7 @@ const statusClass = computed(() => {
     :style="heightStyle"
   >
     <div
-      class="h-full w-full origin-left rounded-full transition-transform duration-300 ease-out motion-reduce:transition-none"
+      class="h-full w-full origin-left rounded-full transition-[transform,background-color] duration-300 ease-out motion-reduce:transition-none"
       :class="statusClass"
       :style="{ transform: `scaleX(${clamped / 100})` }"
     />

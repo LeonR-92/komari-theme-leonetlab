@@ -674,10 +674,28 @@ export class RpcClient {
       const timer = setTimeout(() => {
         this.pendingRequests.delete(id)
         reject(new RpcError(-32001, `Request timeout after ${timeoutMs}ms`))
-        // 半开/僵尸连接超时后主动断开非手动关闭，触发 onclose 自动重连或回落
-        if (activeSocket && this.ws === activeSocket && activeSocket.readyState === WebSocket.OPEN) {
-          this.manualClosedSockets.delete(activeSocket)
-          activeSocket.close()
+        // 半开/僵尸连接超时后立即剥离并同步通知关闭，避免 InitManager 卡死在 WS 状态
+        if (activeSocket && this.ws === activeSocket) {
+          this.ws = null
+          this.manualClosedSockets.add(activeSocket)
+          activeSocket.onopen = null
+          activeSocket.onerror = null
+          activeSocket.onmessage = null
+          activeSocket.onclose = null
+          this.rejectPendingRequests(new RpcError(-32001, 'WebSocket request timeout'))
+          const url = activeSocket.url
+          try {
+            activeSocket.close()
+          }
+          catch {}
+          const closeEvent = typeof CloseEvent === 'function'
+            ? new CloseEvent('close', { code: 4000, reason: 'Request timeout', wasClean: false })
+            : ({ code: 4000, reason: 'Request timeout', wasClean: false } as CloseEvent)
+          this.notifyWebSocketClose({
+            event: closeEvent,
+            manuallyClosed: false,
+            url,
+          })
         }
       }, timeoutMs)
 
@@ -753,8 +771,8 @@ export class RpcClient {
    * 确保 WebSocket 连接已建立并通过 ping 验证
    */
   async ensureWebSocketConnectedWithPing(timeoutMs = 10000): Promise<void> {
-    await this.ensureWebSocketReady(timeoutMs)
     try {
+      await this.ensureWebSocketReady(timeoutMs)
       await this.callWebSocket<string>('rpc.ping', undefined, timeoutMs)
     }
     catch (error) {

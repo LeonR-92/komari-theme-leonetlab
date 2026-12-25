@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ComponentPublicInstance } from 'vue'
 import type { RecordFormat } from '@/utils/recordHelper'
 import type { MetricSeries, StatusRecord } from '@/utils/rpc'
 import { Icon } from '@iconify/vue'
@@ -11,6 +12,7 @@ import { DataTooltip } from '@/components/ui/data-tooltip'
 import { Empty } from '@/components/ui/empty'
 import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useAnnouncer } from '@/composables/useAnnouncer'
 import { useBackgroundSurface } from '@/composables/useBackgroundSurface'
 import { useMotionPreference } from '@/composables/useMotionPreference'
 import { EDITORIAL_ACCENT_COLORS, EDITORIAL_THEME_COLORS, useAppStore } from '@/stores/app'
@@ -23,7 +25,6 @@ import {
   listAvailableMetricDefinitions,
   markGpuHistoryUnsupportedForSession,
 } from '@/utils/metricCapabilities'
-import { isMobileLike } from '@/utils/mobilePerf'
 import {
   computeBinaryByteAxis,
   fillMissingTimePoints,
@@ -34,7 +35,7 @@ import {
   getSparsePointSymbolSize,
   isCrossDayRange,
 } from '@/utils/recordHelper'
-import { getSharedRpc, synthesizeGpuMetricSeriesFromDevices } from '@/utils/rpc'
+import { getSharedRpc, RpcError, synthesizeGpuMetricSeriesFromDevices } from '@/utils/rpc'
 import '@/utils/echarts' // 共享 ECharts 配置
 
 const props = defineProps<{
@@ -42,6 +43,7 @@ const props = defineProps<{
 }>()
 
 const appStore = useAppStore()
+const { announce } = useAnnouncer()
 const { hasCustomBackground, pickSurfaceClass } = useBackgroundSurface()
 const { motionReduced } = useMotionPreference()
 const nodesStore = useNodesStore()
@@ -187,12 +189,44 @@ const chartMargin = computed(() => compactCharts.value
 const chartMarginWithLegend = computed(() => compactCharts.value
   ? { top: 28, right: 10, bottom: 50, left: 44 }
   : { top: 30, right: 24, bottom: 52, left: 56 })
-// ECharts 动画在移动端与实时轮询期关闭：实时 5s 刷新直接落帧消除抖动，首次加载与切区间保留平滑入场。
+// ECharts 动画全平台启用：首次加载、手动刷新与切区间播左→右绘制，实时刷新平滑过渡。
 const realtimeBackgroundUpdate = ref(false)
+const manualRefreshing = ref(false)
+const chartInitOptions = {
+  renderer: 'canvas' as const,
+  devicePixelRatio: typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 3) : 2,
+}
+const chartInstances = new Map<string, InstanceType<typeof VChart>>()
+const chartRefBinders = new Map<string, (el: Element | ComponentPublicInstance | null) => void>()
+
+function bindChartRef(key: string): (el: Element | ComponentPublicInstance | null) => void {
+  const existing = chartRefBinders.get(key)
+  if (existing)
+    return existing
+  const binder = (el: Element | ComponentPublicInstance | null) => {
+    if (el)
+      chartInstances.set(key, el as InstanceType<typeof VChart>)
+    else
+      chartInstances.delete(key)
+  }
+  chartRefBinders.set(key, binder)
+  return binder
+}
+
+function clearChartsForRedraw(onlyKey?: string): void {
+  if (motionReduced.value)
+    return
+  if (onlyKey) {
+    chartInstances.get(onlyKey)?.chart?.clear()
+    return
+  }
+  chartInstances.forEach(instance => instance.chart?.clear())
+}
+
 const chartAnimationConfig = computed(() => ({
-  animation: !motionReduced.value && !isMobileLike,
-  animationDuration: 520,
-  animationDurationUpdate: realtimeBackgroundUpdate.value ? 0 : 220,
+  animation: !motionReduced.value,
+  animationDuration: compactCharts.value ? 420 : 540,
+  animationDurationUpdate: realtimeBackgroundUpdate.value ? 260 : 320,
   animationEasing: 'cubicOut' as const,
   animationEasingUpdate: 'cubicOut' as const,
 }))
@@ -260,6 +294,7 @@ const historyRequests = new Map<string, Promise<{ records: StatusRecord[], windo
 
 // 节点信息
 const nodeInfo = computed(() => nodesStore.nodesByUuid.get(props.uuid))
+const isNodeOffline = computed(() => nodeInfo.value?.online === false)
 
 // 判断主控上报时钟是否与本地时间基本同步（避免静态测试夹具被当前时间拉空）
 const isBackendClockLive = computed(() => {
@@ -288,11 +323,13 @@ function rememberHistory(key: string, records: StatusRecord[], windowToMs: numbe
   }
 }
 
-async function loadHistoryRecords(uuid: string, hours: number): Promise<{ records: StatusRecord[], windowToMs: number | null }> {
+async function loadHistoryRecords(uuid: string, hours: number, forceRefresh = false): Promise<{ records: StatusRecord[], windowToMs: number | null }> {
   const key = historyCacheKey(uuid, hours)
-  const cached = historyCache.get(key)
-  if (cached && Date.now() - cached.fetchedAt <= HISTORY_CACHE_TTL_MS)
-    return { records: cached.records, windowToMs: cached.windowToMs }
+  if (!forceRefresh) {
+    const cached = historyCache.get(key)
+    if (cached && Date.now() - cached.fetchedAt <= HISTORY_CACHE_TTL_MS)
+      return { records: cached.records, windowToMs: cached.windowToMs }
+  }
 
   const pending = historyRequests.get(key)
   if (pending)
@@ -390,7 +427,7 @@ function statusToRecordFormat(records: StatusRecord[]): RecordFormat[] {
   })
 }
 
-async function fetchRecentData() {
+async function fetchRecentData(options: { redraw?: boolean } = {}) {
   if (!props.uuid)
     return
 
@@ -407,9 +444,14 @@ async function fetchRecentData() {
     const result = await rpc.getNodeRecentStatus(props.uuid)
     if (requestId !== fetchRequestId)
       return
-    const records = result?.records || []
-    records.sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
+    const rawRecords = Array.isArray(result?.records) ? result.records : []
+    const minValidTs = Date.UTC(1971, 0, 1)
+    const records = rawRecords
+      .filter((r): r is StatusRecord => Boolean(r && typeof r === 'object' && typeof r.time === 'string' && Date.parse(r.time) >= minValidTs))
+      .sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
     const maxLength = 150
+    if (options.redraw)
+      clearChartsForRedraw()
     historyWindowToMs.value = null
     remoteData.value = records.slice(-maxLength)
   }
@@ -428,7 +470,7 @@ async function fetchRecentData() {
   }
 }
 
-async function fetchHistoryData() {
+async function fetchHistoryData(options: { forceRefresh?: boolean, redraw?: boolean } = {}) {
   const hours = selectedHours.value
   if (!props.uuid || !historyRecordsEnabled.value || hours === undefined)
     return
@@ -440,9 +482,11 @@ async function fetchHistoryData() {
   error.value = null
 
   try {
-    const { records, windowToMs } = await loadHistoryRecords(props.uuid, hours)
+    const { records, windowToMs } = await loadHistoryRecords(props.uuid, hours, options.forceRefresh === true)
     if (requestId !== fetchRequestId)
       return
+    if (options.redraw)
+      clearChartsForRedraw()
     historyWindowToMs.value = windowToMs
     remoteData.value = records
   }
@@ -461,12 +505,12 @@ async function fetchHistoryData() {
   }
 }
 
-async function fetchData() {
+async function fetchData(options: { forceRefresh?: boolean, redraw?: boolean } = {}) {
   if (isRealtime.value) {
-    await fetchRecentData()
+    await fetchRecentData({ redraw: options.redraw })
   }
   else {
-    await fetchHistoryData()
+    await fetchHistoryData({ forceRefresh: options.forceRefresh, redraw: options.redraw })
   }
 }
 
@@ -490,14 +534,14 @@ function resolveTimelineEndMs(lastRecordMs: number, windowHours: number, minGapM
     effectiveEnd = toMs
 
   const now = Date.now()
-  if ((nodeInfo.value?.online === false || isBackendClockLive.value) && now > effectiveEnd && now - effectiveEnd > minGapMs && now - effectiveEnd < windowMs)
+  if ((isNodeOffline.value || isBackendClockLive.value) && now > effectiveEnd && now - effectiveEnd > minGapMs && now - effectiveEnd < windowMs)
     effectiveEnd = now
 
   return effectiveEnd
 }
 
 function padRealtimeOfflineTail(data: RecordFormat[]): RecordFormat[] {
-  if (!data.length || nodeInfo.value?.online !== false || !isBackendClockLive.value)
+  if (!data.length || !isNodeOffline.value || !isBackendClockLive.value)
     return data
   const lastRecord = data.at(-1)
   const lastMs = lastRecord ? Date.parse(lastRecord.time) : Number.NaN
@@ -1227,9 +1271,9 @@ const shouldDetectOptionalMetrics = computed(() => appStore.extendedTelemetryEna
     || appStore.extendedTelemetryGpuMemoryEnabled
     || appStore.extendedTelemetryGpuTemperatureEnabled))
 
-const hasSystemTempData = computed(() => formattedRemoteData.value.some(r => typeof r.temp === 'number' && Number.isFinite(r.temp) && r.temp > 0))
+const hasSystemTempData = computed(() => chartData.value.some(r => typeof r.temp === 'number' && Number.isFinite(r.temp) && r.temp > 0))
 
-const systemTempValues = computed(() => formattedRemoteData.value.map(r => (typeof r.temp === 'number' && Number.isFinite(r.temp) && r.temp > 0) ? r.temp : null))
+const systemTempValues = computed(() => chartData.value.map(r => (typeof r.temp === 'number' && Number.isFinite(r.temp) && r.temp > 0) ? r.temp : null))
 
 const systemTempChartOption = computed(() => ({
   ...chartAnimationConfig.value,
@@ -1243,7 +1287,7 @@ const systemTempChartOption = computed(() => ({
       const firstParam = p[0]
       if (!firstParam)
         return ''
-      const record = formattedRemoteData.value[firstParam.dataIndex]
+      const record = chartData.value[firstParam.dataIndex]
       if (!record)
         return ''
       const timeStr = formatTimeForTooltip(record.time, selectedHours.value || 1)
@@ -1586,29 +1630,34 @@ async function detectOptionalMetricCapabilities(): Promise<void> {
     availableMetricNames.value = new Set()
   }
 
-  try {
-    const probeUuid = props.uuid
-    const gpuProbe = await rpc.getPublicGpuHistory(probeUuid, 1)
-    if (capabilityRequestId !== metricCapabilityRequestId || !shouldDetectOptionalMetrics.value)
-      return
-    cachedGpuProbe = gpuProbe ? { uuid: probeUuid, fetchedAt: Date.now(), devices: gpuProbe } : null
-    hasRecordGpuDevices.value = Boolean(gpuProbe)
-  }
-  catch {
-    if (capabilityRequestId !== metricCapabilityRequestId)
-      return
-    cachedGpuProbe = null
-    hasRecordGpuDevices.value = false
+  if (!isGpuHistoryUnsupportedForSession()) {
+    try {
+      const probeUuid = props.uuid
+      const gpuProbe = await rpc.getPublicGpuHistory(probeUuid, 1)
+      if (capabilityRequestId !== metricCapabilityRequestId || !shouldDetectOptionalMetrics.value)
+        return
+      cachedGpuProbe = gpuProbe ? { uuid: probeUuid, fetchedAt: Date.now(), devices: gpuProbe } : null
+      hasRecordGpuDevices.value = Boolean(gpuProbe)
+    }
+    catch (err) {
+      if (capabilityRequestId !== metricCapabilityRequestId)
+        return
+      if (err instanceof RpcError && err.code === -32601)
+        markGpuHistoryUnsupportedForSession()
+      cachedGpuProbe = null
+      hasRecordGpuDevices.value = false
+    }
   }
 }
 
 let lastRealtimeOptionalRefreshAt = 0
 
-async function fetchOptionalMetrics(options: { background?: boolean } = {}): Promise<void> {
+async function fetchOptionalMetrics(options: { background?: boolean, forceRefresh?: boolean } = {}): Promise<void> {
   if (!optionalTelemetryActive.value)
     return
 
   const background = options.background === true
+  const forceRefresh = options.forceRefresh === true
   const activeTab = extendedTelemetryTab.value as 'gpu' | 'gpu-memory' | 'gpu-temperature'
   const metricKeys = optionalMetricKeys(activeTab)
   if (metricKeys.length === 0) {
@@ -1618,7 +1667,7 @@ async function fetchOptionalMetrics(options: { background?: boolean } = {}): Pro
   }
   const requestId = ++optionalTelemetryRequestId
   const cacheKey = optionalMetricCacheKey(metricKeys)
-  if (!background) {
+  if (!background && !forceRefresh) {
     const cached = optionalTelemetryCache.get(cacheKey)
     if (cached && Date.now() - cached.fetchedAt <= OPTIONAL_TELEMETRY_CACHE_TTL_MS) {
       optionalMetricSeries.value = cached.series
@@ -1705,6 +1754,8 @@ async function fetchOptionalMetrics(options: { background?: boolean } = {}): Pro
     const status = series.length > 0 ? 'ready' : 'empty'
     lastRealtimeOptionalRefreshAt = Date.now()
     rememberOptionalTelemetry(cacheKey, status, series, fallbackHours)
+    if (forceRefresh)
+      clearChartsForRedraw('extended')
     optionalMetricSeries.value = series
     optionalFallbackHours.value = fallbackHours
     optionalTelemetryError.value = null
@@ -1722,6 +1773,21 @@ async function fetchOptionalMetrics(options: { background?: boolean } = {}): Pro
   finally {
     if (requestId === optionalTelemetryRequestId)
       optionalFetchInFlight = false
+  }
+}
+
+async function handleManualRefresh() {
+  if (baseFetchInFlight || manualRefreshing.value)
+    return
+  manualRefreshing.value = true
+  try {
+    await fetchData({ forceRefresh: true, redraw: true })
+    if (optionalTelemetryActive.value && !optionalFetchInFlight)
+      await fetchOptionalMetrics({ forceRefresh: true })
+    announce('已刷新监控图表')
+  }
+  finally {
+    manualRefreshing.value = false
   }
 }
 
@@ -1779,7 +1845,7 @@ watch(selectedView, () => {
   if (optionalTelemetryActive.value)
     void fetchOptionalMetrics()
   isInitialLoad.value = true // 切换视图时重置首次加载状态
-  void fetchData()
+  void fetchData({ redraw: true })
 })
 
 watch(availableViews, (views) => {
@@ -1808,7 +1874,7 @@ watch(() => props.uuid, () => {
   resetOptionalTelemetry()
   availableMetricNames.value = new Set()
   hasRecordGpuDevices.value = false
-  extendedTelemetryTab.value = 'connections'
+  extendedTelemetryTab.value = extendedTelemetryTabs.value[0]?.value ?? 'connections'
   isInitialLoad.value = true // 切换节点时重置首次加载状态
   void fetchData()
 })
@@ -1848,16 +1914,28 @@ onUnmounted(() => {
     :data-history-display-interval="isRealtime ? 'realtime' : historyDisplayIntervalSeconds"
   >
     <!-- 时间选择器 -->
-    <Tabs v-model="selectedView" class="w-full min-w-0 items-center overflow-x-auto py-1 -my-1 px-1 -mx-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      <TabsList :class="pickSurfaceClass('lnl-history-tabs-list h-10 min-w-max gap-1 bg-background/60 p-1 pointer-events-auto rounded-xl', 'lnl-history-tabs-list h-10 min-w-max gap-1 bg-background/50 p-1 backdrop-blur-xl pointer-events-auto rounded-xl')">
-        <TabsTrigger
-          v-for="view in availableViews" :key="view.label" :value="view.label"
-          class="lnl-history-tab h-8 px-3.5 text-xs font-medium border-none shadow-none rounded-lg"
-        >
-          {{ view.label }}
-        </TabsTrigger>
-      </TabsList>
-    </Tabs>
+    <div class="flex items-center gap-2 min-w-0">
+      <Tabs v-model="selectedView" class="min-w-0 flex-1 items-center overflow-x-auto py-1 -my-1 px-1 -mx-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <TabsList :class="pickSurfaceClass('lnl-history-tabs-list h-10 min-w-max gap-1 bg-background/60 p-1 pointer-events-auto rounded-xl', 'lnl-history-tabs-list h-10 min-w-max gap-1 bg-background/50 p-1 backdrop-blur-xl pointer-events-auto rounded-xl')">
+          <TabsTrigger
+            v-for="view in availableViews" :key="view.label" :value="view.label"
+            class="lnl-history-tab h-8 px-3.5 text-xs font-medium border-none shadow-none rounded-lg"
+          >
+            {{ view.label }}
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
+      <button
+        type="button"
+        class="lnl-load-refresh-btn shrink-0"
+        :disabled="loading || manualRefreshing"
+        aria-label="刷新监控图表"
+        title="刷新监控图表"
+        @click="handleManualRefresh"
+      >
+        <Icon icon="tabler:refresh" :width="14" :height="14" :class="(loading || manualRefreshing) ? 'animate-spin' : ''" aria-hidden="true" />
+      </button>
+    </div>
 
     <div
       v-if="!historyRecordsEnabled"
@@ -1870,8 +1948,14 @@ onUnmounted(() => {
 
     <!-- 内容区域 -->
     <Spinner :show="loading">
-      <div v-if="error" class="text-red-500 py-8 text-center">
-        {{ error }}
+      <div v-if="error" class="py-8 text-center flex flex-col items-center gap-3" role="alert">
+        <p class="text-sm text-destructive">
+          {{ error }}
+        </p>
+        <button type="button" class="lnl-load-retry-btn" @click="fetchData()">
+          <Icon icon="tabler:refresh" :width="13" :height="13" aria-hidden="true" />
+          重新加载
+        </button>
       </div>
       <div v-else-if="(!remoteData.length || !hasRenderableBaseData) && !loading" class="py-8">
         <Empty description="暂无可用负载数据" />
@@ -1891,7 +1975,7 @@ onUnmounted(() => {
                 <i class="lnl-chart-title-dot" :style="{ background: chartColors.primary }" aria-hidden="true" />
                 CPU
               </span>
-              <div v-if="latestStatus?.cpu != null" class="text-xs flex gap-0.5 items-baseline">
+              <div v-if="latestStatus?.cpu != null" class="text-xs flex gap-0.5 items-baseline tabular-nums">
                 <span>{{ latestStatus.cpu.toFixed(1) }}</span>
                 <span>%</span>
               </div>
@@ -1899,7 +1983,7 @@ onUnmounted(() => {
             </div>
           </template>
           <ChartViewport>
-            <VChart :option="cpuChartOption" autoresize />
+            <VChart :ref="bindChartRef('cpu')" :option="cpuChartOption" :init-options="chartInitOptions" autoresize />
           </ChartViewport>
         </CardX>
 
@@ -1915,7 +1999,7 @@ onUnmounted(() => {
                 <i class="lnl-chart-title-dot" :style="{ background: chartColors.primary }" aria-hidden="true" />
                 内存
               </span>
-              <div class="min-w-28 justify-end text-xs flex gap-1 items-baseline">
+              <div class="min-w-28 justify-end text-xs flex gap-1 items-baseline tabular-nums">
                 <template v-if="latestStatus?.ram != null">
                   <span>{{ formatBytesSplit(latestStatus.ram).value }}</span>
                   <span>{{ formatBytesSplit(latestStatus.ram).unit }}</span>
@@ -1932,7 +2016,7 @@ onUnmounted(() => {
             </div>
           </template>
           <ChartViewport>
-            <VChart :option="memoryChartOption" autoresize />
+            <VChart :ref="bindChartRef('memory')" :option="memoryChartOption" :init-options="chartInitOptions" autoresize />
           </ChartViewport>
         </CardX>
 
@@ -1948,7 +2032,7 @@ onUnmounted(() => {
                 <i class="lnl-chart-title-dot" :style="{ background: chartColors.tertiary }" aria-hidden="true" />
                 磁盘
               </span>
-              <div class="min-w-28 justify-end text-xs flex gap-1 items-baseline">
+              <div class="min-w-28 justify-end text-xs flex gap-1 items-baseline tabular-nums">
                 <template v-if="latestStatus?.disk != null">
                   <span>{{ formatBytesSplit(latestStatus.disk).value }}</span>
                   <span>{{ formatBytesSplit(latestStatus.disk).unit }}</span>
@@ -1964,7 +2048,7 @@ onUnmounted(() => {
             </div>
           </template>
           <ChartViewport>
-            <VChart :option="diskChartOption" autoresize />
+            <VChart :ref="bindChartRef('disk')" :option="diskChartOption" :init-options="chartInitOptions" autoresize />
           </ChartViewport>
         </CardX>
 
@@ -1980,7 +2064,7 @@ onUnmounted(() => {
                 <i class="lnl-chart-title-dot" :style="{ background: chartColors.quinary }" aria-hidden="true" />
                 网络
               </span>
-              <div class="text-xs flex gap-2 items-baseline">
+              <div class="text-xs flex gap-2 items-baseline tabular-nums">
                 <span class="flex flex-row items-center justify-center gap-0.5">
                   <Icon icon="tabler:chevron-up" width="12" height="12" />
                   <template v-if="latestStatus?.net_out != null">
@@ -2001,7 +2085,7 @@ onUnmounted(() => {
             </div>
           </template>
           <ChartViewport>
-            <VChart :option="networkChartOption" autoresize />
+            <VChart :ref="bindChartRef('network')" :option="networkChartOption" :init-options="chartInitOptions" autoresize />
           </ChartViewport>
         </CardX>
 
@@ -2055,8 +2139,12 @@ onUnmounted(() => {
             <span>备用记录最多显示最近 {{ optionalFallbackHours }} 小时</span>
           </p>
           <ChartViewport>
-            <div v-if="optionalTelemetryActive && optionalTelemetryStatus === 'error'" class="h-full px-4 text-xs text-destructive flex items-center justify-center text-center">
-              {{ optionalTelemetryError }}
+            <div v-if="optionalTelemetryActive && optionalTelemetryStatus === 'error'" class="h-full px-4 text-xs text-destructive flex flex-col items-center justify-center gap-2.5 text-center" role="alert">
+              <span>{{ optionalTelemetryError }}</span>
+              <button type="button" class="lnl-load-retry-btn" @click="fetchOptionalMetrics()">
+                <Icon icon="tabler:refresh" :width="13" :height="13" aria-hidden="true" />
+                重新加载
+              </button>
             </div>
             <div v-else-if="optionalTelemetryActive && optionalTelemetryStatus === 'loading'" class="h-full flex items-center justify-center">
               <Spinner :show="true" />
@@ -2065,7 +2153,7 @@ onUnmounted(() => {
               v-else-if="optionalTelemetryActive && (optionalTelemetryStatus === 'empty' || optionalTelemetryStatus === 'unavailable')"
               description="该项历史采集未启用或暂无数据"
             />
-            <VChart v-else :key="extendedTelemetryTab" class="lnl-extended-chart-stage" :option="extendedTelemetryOption" autoresize />
+            <VChart v-else :key="extendedTelemetryTab" :ref="bindChartRef('extended')" class="lnl-extended-chart-stage" :option="extendedTelemetryOption" :init-options="chartInitOptions" autoresize />
           </ChartViewport>
         </CardX>
       </div>
@@ -2078,9 +2166,76 @@ onUnmounted(() => {
   color: var(--lnl-green);
 }
 
-.lnl-history-tab:focus-visible {
+.lnl-history-tab:focus-visible,
+.lnl-load-refresh-btn:focus-visible,
+.lnl-load-retry-btn:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--lnl-green) 46%, transparent);
   outline-offset: 1px;
+}
+
+.lnl-load-refresh-btn {
+  display: inline-grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 1px solid var(--lnl-line);
+  border-radius: var(--lnl-radius-control);
+  background: color-mix(in srgb, var(--lnl-surface-inner) 86%, transparent);
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition:
+    color 140ms var(--lnl-ease-out),
+    border-color 140ms var(--lnl-ease-out),
+    background-color 140ms var(--lnl-ease-out),
+    transform 120ms var(--lnl-ease-out);
+}
+
+.lnl-load-refresh-btn:active:not(:disabled),
+.lnl-load-retry-btn:active {
+  transform: scale(0.95);
+}
+
+.lnl-load-refresh-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.lnl-load-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--lnl-line);
+  border-radius: 999px;
+  background: var(--lnl-surface-inner);
+  color: var(--foreground);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    color 140ms var(--lnl-ease-out),
+    border-color 140ms var(--lnl-ease-out),
+    transform 120ms var(--lnl-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lnl-load-refresh-btn:hover:not(:disabled),
+  .lnl-load-retry-btn:hover {
+    border-color: color-mix(in srgb, var(--lnl-green) 42%, var(--lnl-line));
+    color: var(--lnl-green);
+  }
+}
+
+@media (pointer: coarse) {
+  .lnl-history-tab,
+  .lnl-load-refresh-btn,
+  .lnl-load-retry-btn {
+    min-height: 44px;
+  }
+
+  .lnl-load-refresh-btn {
+    width: 44px;
+  }
 }
 
 .lnl-extended-chart-stage {

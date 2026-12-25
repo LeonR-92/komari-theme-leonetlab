@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, provide, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, provide, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import CustomCursor from '@/components/CustomCursor.vue'
 import { BackTop } from '@/components/ui/back-top'
@@ -129,20 +129,19 @@ onBeforeUnmount(() => {
   cleanupPwaIdentity()
 })
 
+const documentTitle = computed(() => {
+  if (!appStore.publicSettings)
+    return null
+  const rawId = Array.isArray(route.params.id) ? (route.params.id[0] ?? '') : String(route.params.id ?? '')
+  const node = route.name === 'instance-detail' && rawId ? nodesStore.nodesByUuid.get(rawId) : undefined
+  return node?.name ? `${node.name} · ${appStore.brandName}` : appStore.brandName
+})
+
 watch(
-  () => [
-    Boolean(appStore.publicSettings),
-    appStore.brandName,
-    route.name,
-    route.params.id,
-    nodesStore.nodesByUuid,
-  ] as const,
-  ([settingsReady, brandName, routeName, routeId, nodesMap]) => {
-    if (!settingsReady)
-      return
-    const rawId = Array.isArray(routeId) ? (routeId[0] ?? '') : String(routeId ?? '')
-    const node = routeName === 'instance-detail' && rawId ? nodesMap.get(rawId) : undefined
-    document.title = node?.name ? `${node.name} · ${brandName}` : brandName
+  documentTitle,
+  (title) => {
+    if (title)
+      document.title = title
   },
   { immediate: true },
 )
@@ -165,5 +164,5 @@ watch(
 <template>
   <slot />
   <CustomCursor />
-  <BackTop :visibility-height="1" @scrolled="isScrolled = $event" />
+  <BackTop :visibility-height="240" :header-threshold="8" @scrolled="isScrolled = $event" />
 </template>

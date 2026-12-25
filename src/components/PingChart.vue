@@ -11,6 +11,7 @@ import { DataTooltip } from '@/components/ui/data-tooltip'
 import { Empty } from '@/components/ui/empty'
 import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useAnnouncer } from '@/composables/useAnnouncer'
 import { useBackgroundSurface } from '@/composables/useBackgroundSurface'
 import { useMotionPreference } from '@/composables/useMotionPreference'
 import { EDITORIAL_ACCENT_COLORS, EDITORIAL_THEME_COLORS, useAppStore } from '@/stores/app'
@@ -40,7 +41,9 @@ const props = defineProps<{
 
 const appStore = useAppStore()
 const nodesStore = useNodesStore()
+const { announce } = useAnnouncer()
 const pingNodeInfo = computed(() => nodesStore.nodesByUuid.get(props.uuid))
+const isPingNodeOffline = computed(() => pingNodeInfo.value?.online === false)
 const isBackendClockLive = computed(() => {
   const now = Date.now()
   return nodesStore.nodes.some((node) => {
@@ -57,8 +60,12 @@ const chartRef = ref<InstanceType<typeof VChart> | null>(null)
 const pageVisible = ref(document.visibilityState === 'visible')
 const componentActive = ref(true)
 const interactiveChartUpdate = ref(true)
-const chartMotionEnabled = computed(() => motionEnabled.value && pageVisible.value && componentActive.value && interactiveChartUpdate.value)
+const chartMotionEnabled = computed(() => motionEnabled.value && pageVisible.value && componentActive.value)
 const chartAnimationDuration = computed(() => narrowViewport.value ? 360 : 560)
+const chartInitOptions = {
+  renderer: 'canvas' as const,
+  devicePixelRatio: typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 3) : 2,
+}
 // 使用共享的 RPC 实例，避免重复创建连接
 const rpc = getSharedRpc()
 
@@ -324,6 +331,11 @@ const requestedTaskIdSet = computed(() => new Set(requestedTaskIds.value))
 const selectedTaskIds = computed(() => tasks.value
   .filter(task => taskSelectionMode.value === 'all' || (taskSelectionMode.value === 'custom' && requestedTaskIdSet.value.has(task.id)))
   .map(task => task.id))
+const lastResolvedSegIndex = ref<0 | 1>(0)
+let lastSingleClick: { taskId: number, at: number, wasSolo: boolean } | null = null
+let suppressNextProbeClickTaskId: number | null = null
+let probeLongPressTimer: ReturnType<typeof window.setTimeout> | null = null
+let probeLongPressOrigin: { x: number, y: number, taskId: number } | null = null
 const cutPeak = ref(false)
 const showDelay = ref(true)
 const showLoss = ref(true)
@@ -592,7 +604,7 @@ async function fetchPublicPingTaskWeights(): Promise<Map<number, number>> {
   return new Map(await request)
 }
 
-async function fetchRecords(options: { background?: boolean } = {}) {
+async function fetchRecords(options: { background?: boolean, redraw?: boolean } = {}) {
   if (!props.uuid || !pingHistoryEnabled.value || !componentActive.value)
     return
   const background = options.background === true
@@ -631,9 +643,9 @@ async function fetchRecords(options: { background?: boolean } = {}) {
 
         sharedPingMetricCapabilityCache.set(metricCapabilityScopeKey, {
           supported: false,
-          retryAt: err instanceof RpcError && err.code === -32603
-            ? Date.now() + 60_000
-            : Number.POSITIVE_INFINITY,
+          retryAt: isMethodNotFoundError(err)
+            ? Number.POSITIVE_INFINITY
+            : Date.now() + 60_000,
         })
         result = await fetchLegacyRecords(uuid, hours)
       }
@@ -647,7 +659,9 @@ async function fetchRecords(options: { background?: boolean } = {}) {
     const lossPoints = result.lossPoints
     lossPoints.sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
 
-    interactiveChartUpdate.value = !background
+    interactiveChartUpdate.value = !background || options.redraw === true
+    if ((!background || options.redraw) && chartMotionEnabled.value)
+      chartRef.value?.chart?.clear()
     metricIntervalSeconds.value = result.intervalSeconds
     remoteData.value = records
     remoteLossData.value = lossPoints
@@ -741,17 +755,24 @@ const mergedData = computed(() => {
     }
     let anchor: number | null = null
     let bestDistance = Number.POSITIVE_INFINITY
+    let coveredByExistingLatency = false
     for (let idx = lo; idx < anchors.length && anchors[idx]! <= ts + toleranceMs; idx++) {
       const candidate = anchors[idx]!
       const candidateGroup = grouped.get(candidate)
-      if (!candidateGroup || (loss.task_id in candidateGroup && candidateGroup[loss.task_id] !== null))
+      if (!candidateGroup)
         continue
+      if (loss.task_id in candidateGroup && candidateGroup[loss.task_id] !== null) {
+        coveredByExistingLatency = true
+        break
+      }
       const distance = Math.abs(candidate - ts)
       if (distance < bestDistance) {
         bestDistance = distance
         anchor = candidate
       }
     }
+    if (coveredByExistingLatency)
+      continue
     const useTs = anchor ?? ts
     if (!grouped.has(useTs)) {
       grouped.set(useTs, { time: new Date(useTs).toISOString() })
@@ -815,7 +836,7 @@ const timelineData = computed(() => {
   const now = Date.now()
   if (
     Number.isFinite(prevTs)
-    && (pingNodeInfo.value?.online === false || isBackendClockLive.value)
+    && (isPingNodeOffline.value || isBackendClockLive.value)
     && now > prevTs
     && now - prevTs > gapThresholdMs
     && now - prevTs < windowMs
@@ -904,6 +925,51 @@ const selectedTasks = computed(() => {
 const isAllTasksSelected = computed(() =>
   tasks.value.length > 0 && selectedTaskIds.value.length === tasks.value.length,
 )
+const isPartialTaskSelection = computed(() =>
+  tasks.value.length > 1 && selectedTaskIds.value.length > 0 && !isAllTasksSelected.value,
+)
+const showChartCanvas = computed(() =>
+  !loading.value && !error.value && selectedTasks.value.length > 0 && (showDelay.value || showLoss.value) && timelineData.value.length > 0,
+)
+
+watch([isAllTasksSelected, () => selectedTaskIds.value.length, () => tasks.value.length], ([allSelected, selectedCount, totalCount]) => {
+  if (allSelected)
+    lastResolvedSegIndex.value = 0
+  else if (totalCount > 0 && selectedCount === 0)
+    lastResolvedSegIndex.value = 1
+})
+
+function isSoloTask(taskId: number): boolean {
+  return tasks.value.length > 1 && selectedTaskIds.value.length === 1 && selectedTaskIds.value[0] === taskId
+}
+
+function clearProbeLongPress(): void {
+  if (probeLongPressTimer !== null) {
+    window.clearTimeout(probeLongPressTimer)
+    probeLongPressTimer = null
+  }
+  probeLongPressOrigin = null
+}
+
+function handleProbePointerDown(event: PointerEvent, taskId: number): void {
+  if (event.pointerType !== 'touch' || tasks.value.length <= 1)
+    return
+  clearProbeLongPress()
+  probeLongPressOrigin = { x: event.clientX, y: event.clientY, taskId }
+  probeLongPressTimer = window.setTimeout(() => {
+    probeLongPressTimer = null
+    probeLongPressOrigin = null
+    suppressNextProbeClickTaskId = taskId
+    soloTask(taskId)
+  }, 420)
+}
+
+function handleProbePointerMove(event: PointerEvent): void {
+  if (!probeLongPressOrigin || event.pointerType !== 'touch')
+    return
+  if (Math.hypot(event.clientX - probeLongPressOrigin.x, event.clientY - probeLongPressOrigin.y) > 8)
+    clearProbeLongPress()
+}
 
 function findNearestTimeIndex(sortedTimes: number[], target: number, tolerance: number): number {
   let low = 0
@@ -961,27 +1027,73 @@ function formatProbeLoss(task: TaskInfo): string {
   return task.loss !== undefined ? `${task.lossApproximate ? '≈' : ''}${task.loss.toFixed(2)}%` : '—'
 }
 
-// 切换任务选中状态
-function toggleTask(taskId: number) {
+// 切换任务选中状态（Alt/Shift+单击、双击或触控长按进入独显模式）
+function soloTask(taskId: number) {
+  interactiveChartUpdate.value = true
+  const wasJustSolo = lastSingleClick !== null
+    && lastSingleClick.taskId === taskId
+    && lastSingleClick.wasSolo
+    && (performance.now() - lastSingleClick.at) < 450
+  lastSingleClick = null
+  if (isSoloTask(taskId) || wasJustSolo) {
+    taskSelectionMode.value = 'all'
+    requestedTaskIds.value = []
+    announce('已恢复显示全部探测线路')
+    return
+  }
+  const taskName = tasks.value.find(task => task.id === taskId)?.name ?? `线路 ${taskId}`
+  taskSelectionMode.value = 'custom'
+  requestedTaskIds.value = [taskId]
+  announce(`仅显示 ${taskName}`)
+}
+
+function toggleTask(taskId: number, event?: MouseEvent) {
+  if (suppressNextProbeClickTaskId === taskId) {
+    suppressNextProbeClickTaskId = null
+    return
+  }
+  if (event?.altKey || event?.shiftKey) {
+    soloTask(taskId)
+    return
+  }
+  // 忽略双击中的第二次 click，交由 @dblclick 统一执行独显/恢复。
+  if (event && event.detail >= 2)
+    return
+  lastSingleClick = { taskId, at: performance.now(), wasSolo: isSoloTask(taskId) }
   interactiveChartUpdate.value = true
   const ids = new Set(taskSelectionMode.value === 'custom' ? requestedTaskIds.value : selectedTaskIds.value)
   if (ids.has(taskId))
     ids.delete(taskId)
   else
     ids.add(taskId)
+  if (tasks.value.length > 0 && tasks.value.every(task => ids.has(task.id))) {
+    taskSelectionMode.value = 'all'
+    requestedTaskIds.value = []
+    return
+  }
   const hasVisibleSelection = tasks.value.some(task => ids.has(task.id))
   requestedTaskIds.value = hasVisibleSelection ? [...ids] : []
   taskSelectionMode.value = hasVisibleSelection ? 'custom' : 'none'
 }
 
+function handleManualRefresh() {
+  if (!pingHistoryEnabled.value || fetching.value)
+    return
+  interactiveChartUpdate.value = true
+  announce('正在刷新延迟数据')
+  void fetchRecords({ background: false, redraw: true })
+}
+
 function showAllTasks() {
   interactiveChartUpdate.value = true
+  lastSingleClick = null
   taskSelectionMode.value = 'all'
   requestedTaskIds.value = []
 }
 
 function hideAllTasks() {
   interactiveChartUpdate.value = true
+  lastSingleClick = null
   taskSelectionMode.value = 'none'
   requestedTaskIds.value = []
 }
@@ -990,15 +1102,6 @@ function restoreSeriesVisibility() {
   interactiveChartUpdate.value = true
   showDelay.value = true
   showLoss.value = true
-}
-
-function handleLegendSelection(event: { selected: Record<string, boolean> }) {
-  interactiveChartUpdate.value = true
-  const availableIds = new Set(tasks.value.map(task => task.id))
-  const unavailableIds = taskSelectionMode.value === 'custom' ? requestedTaskIds.value.filter(id => !availableIds.has(id)) : []
-  const visibleIds = tasks.value.filter(task => event.selected[String(task.id)] !== false).map(task => task.id)
-  requestedTaskIds.value = visibleIds.length ? [...unavailableIds, ...visibleIds] : []
-  taskSelectionMode.value = visibleIds.length ? 'custom' : 'none'
 }
 
 // ==================== 图表配置 ====================
@@ -1034,14 +1137,13 @@ const baseTooltipConfig = computed(() => ({
 }))
 
 const pingChartOption = computed(() => {
-  const taskList = tasks.value
   const data = chartData.value
   const hours = selectedHours.value
   const showSingleArea = showDelay.value && selectedTasks.value.length <= 2
 
-  // 构建延迟折线 series，确保颜色与探针卡片一致
+  // 仅向 ECharts 传入当前选中的探测线路，避免内部图例状态漂移并在重选时播放绘制动画。
   const cadenceMs = Math.max(1, effectiveCadenceMs.value)
-  const lineSeries: Array<Record<string, unknown>> = taskList.map((task) => {
+  const lineSeries: Array<Record<string, unknown>> = selectedTasks.value.map((task) => {
     const color = getTaskColor(task.id)
     const rawValues = data.map(d => d[task.id] as number | null ?? null)
     const taskIntervalMs = Number.isFinite(task.interval) && task.interval > 0 ? task.interval * 1000 : cadenceMs
@@ -1124,7 +1226,7 @@ const pingChartOption = computed(() => {
   return {
     animation: chartMotionEnabled.value,
     animationDuration: chartAnimationDuration.value,
-    animationDurationUpdate: chartMotionEnabled.value ? 180 : 0,
+    animationDurationUpdate: chartMotionEnabled.value ? (interactiveChartUpdate.value ? 300 : 260) : 0,
     animationEasing: 'cubicOut' as const,
     animationEasingUpdate: 'cubicOut' as const,
     // 全局颜色设置（用于图例等）
@@ -1199,9 +1301,6 @@ const pingChartOption = computed(() => {
     },
     legend: {
       show: false,
-      data: taskList.map(t => String(t.id)),
-      selected: Object.fromEntries(taskList.map(task => [String(task.id), selectedTaskIdSet.value.has(task.id)])),
-      formatter: (name: string) => taskById.value.get(Number(name))?.name ?? name,
     },
     grid: chartMargin.value,
     xAxis: {
@@ -1337,6 +1436,7 @@ onActivated(() => {
 
 onDeactivated(() => {
   componentActive.value = false
+  clearProbeLongPress()
   fetchRequestId += 1
   fetching.value = false
   loading.value = false
@@ -1349,6 +1449,7 @@ onDeactivated(() => {
 })
 
 onUnmounted(() => {
+  clearProbeLongPress()
   fetchRequestId += 1
   if (refreshTimer !== null)
     window.clearInterval(refreshTimer)
@@ -1380,7 +1481,7 @@ onUnmounted(() => {
         <div
           class="lnl-ping-select-seg"
           :class="{ 'is-indeterminate': tasks.length === 0 || (!isAllTasksSelected && selectedTaskIds.length > 0) }"
-          :style="{ '--ping-seg-index': selectedTaskIds.length === 0 ? 1 : 0 }"
+          :style="{ '--ping-seg-index': lastResolvedSegIndex }"
         >
           <span class="lnl-ping-select-thumb" aria-hidden="true" />
           <Button
@@ -1407,8 +1508,14 @@ onUnmounted(() => {
       <Empty description="后台未启用 Ping 历史记录" />
     </div>
     <Spinner v-else :show="loading" content-class="lnl-ping-content">
-      <div v-if="error" class="text-red-500 py-8 text-center">
-        {{ error }}
+      <div v-if="error" class="py-8 text-center flex flex-col items-center gap-3" role="alert">
+        <p class="text-sm text-destructive">
+          {{ error }}
+        </p>
+        <Button variant="outline" size="xs" class="rounded-full" @click="fetchRecords()">
+          <Icon icon="tabler:refresh" :width="13" :height="13" aria-hidden="true" />
+          重新加载
+        </Button>
       </div>
       <div v-else-if="tasks.length === 0 && !loading" class="py-8">
         <Empty description="暂无延迟数据" />
@@ -1421,6 +1528,14 @@ onUnmounted(() => {
               <div>
                 <span>探测线路</span>
                 <small>{{ selectedTaskIds.length }} ACTIVE</small>
+                <button
+                  v-if="isPartialTaskSelection"
+                  type="button"
+                  class="lnl-ping-restore-all"
+                  @click="showAllTasks"
+                >
+                  恢复全部
+                </button>
               </div>
               <PopoverRoot v-model:open="probeDetailsOpen">
                 <PopoverTrigger as-child>
@@ -1440,8 +1555,8 @@ onUnmounted(() => {
                       <header>
                         <strong>探测线路统计</strong>
                         <PopoverClose as-child>
-                          <button type="button" aria-label="关闭探测线路统计">
-                            ×
+                          <button type="button" class="inline-grid place-items-center" aria-label="关闭探测线路统计">
+                            <Icon icon="lucide:x" :width="16" :height="16" aria-hidden="true" />
                           </button>
                         </PopoverClose>
                       </header>
@@ -1467,17 +1582,27 @@ onUnmounted(() => {
                 v-for="(task, taskIndex) in latestValues" :key="task.id"
                 type="button"
                 class="lnl-ping-probe"
-                :class="{ 'is-disabled': !selectedTaskIdSet.has(task.id) }"
+                :class="{
+                  'is-disabled': !selectedTaskIdSet.has(task.id),
+                  'is-solo': isSoloTask(task.id),
+                }"
                 :style="{ '--lnl-probe-index': Math.min(taskIndex, 5), '--lnl-probe-color': task.color }"
                 :aria-pressed="selectedTaskIdSet.has(task.id)"
                 :data-ping-task-id="task.id"
+                :title="isSoloTask(task.id) ? '当前独显，双击、长按或 Shift+单击恢复全部' : '单击切换显示，双击、长按或 Shift+单击独显该线路'"
                 :aria-label="`${task.name}，延迟 ${formatProbeLatency(task)} 毫秒，丢包 ${formatProbeLoss(task)}`"
-                @click="toggleTask(task.id)"
+                @pointerdown="handleProbePointerDown($event, task.id)"
+                @pointermove="handleProbePointerMove"
+                @pointerup="clearProbeLongPress"
+                @pointercancel="clearProbeLongPress"
+                @click="toggleTask(task.id, $event)"
+                @dblclick.prevent="soloTask(task.id)"
               >
                 <div class="lnl-ping-probe-copy">
                   <i :style="{ backgroundColor: task.color }" aria-hidden="true" />
                   <strong>{{ task.name }}</strong>
-                  <span class="lnl-ping-probe-check" aria-hidden="true">✓</span>
+                  <em v-if="isSoloTask(task.id)" class="lnl-ping-probe-solo">独显</em>
+                  <span v-else class="lnl-ping-probe-check" aria-hidden="true">✓</span>
                 </div>
                 <div class="lnl-ping-probe-value">
                   <strong>{{ formatProbeLatency(task) }}</strong>
@@ -1510,13 +1635,16 @@ onUnmounted(() => {
                 <strong>网络质量时间线</strong>
               </div>
               <div class="lnl-ping-plot-actions">
-                <span
+                <button
+                  type="button"
                   class="lnl-ping-live-state"
-                  :class="{ 'is-refreshing': backgroundRefreshing, 'is-stale': refreshError }"
-                  :title="lastUpdatedAt ? `最近更新：${dayjs(lastUpdatedAt).format('HH:mm:ss')}` : '等待首批数据'"
+                  :class="{ 'is-refreshing': backgroundRefreshing || fetching, 'is-stale': refreshError }"
+                  :disabled="fetching"
+                  :title="lastUpdatedAt ? `最近更新：${dayjs(lastUpdatedAt).format('HH:mm:ss')} · 点击手动刷新` : '等待首批数据 · 点击手动刷新'"
+                  @click="handleManualRefresh"
                 >
                   <i /> {{ refreshError ? '连接重试' : backgroundRefreshing ? '实时同步' : '实时' }}
-                </span>
+                </button>
                 <Button variant="ghost" size="xs" class="lnl-ping-chart-action h-7 rounded-lg gap-1.5" :class="{ 'is-active': showDelay }" :aria-pressed="showDelay" @click="showDelay = !showDelay">
                   <i class="lnl-mini-switch" aria-hidden="true" />
                   延迟
@@ -1539,37 +1667,40 @@ onUnmounted(() => {
                 </DataTooltip>
               </div>
             </div>
-            <div class="lnl-ping-chart">
-              <Empty
-                v-if="!loading && !error && tasks.length > 0 && selectedTasks.length === 0"
-                description="已取消勾选所有探测线路"
-                class="h-full"
-              >
-                <template #extra>
-                  <Button variant="outline" size="xs" class="mt-2 rounded-lg" @click="showAllTasks">
-                    显示全部线路
-                  </Button>
-                </template>
-              </Empty>
-              <Empty
-                v-else-if="!loading && !error && !showDelay && !showLoss"
-                description="延迟曲线与丢包柱均已隐藏"
-                class="h-full"
-              >
-                <template #extra>
-                  <Button variant="outline" size="xs" class="mt-2 rounded-lg" @click="restoreSeriesVisibility">
-                    恢复延迟与丢包显示
-                  </Button>
-                </template>
-              </Empty>
-              <Empty
-                v-else-if="!loading && !error && selectedTasks.length > 0 && timelineData.length === 0"
-                description="当前时间窗口暂无延迟样本"
-                class="h-full"
-              />
-              <ChartViewport v-else class="!h-full !min-h-full">
-                <VChart ref="chartRef" :option="pingChartOption" :update-options="{ notMerge: false, replaceMerge: ['series'] }" autoresize @legendselectchanged="handleLegendSelection" />
+            <div class="lnl-ping-chart relative">
+              <ChartViewport v-show="showChartCanvas" class="!h-full !min-h-full">
+                <VChart ref="chartRef" :option="pingChartOption" :init-options="chartInitOptions" :update-options="{ notMerge: false, replaceMerge: ['series'] }" autoresize />
               </ChartViewport>
+              <div
+                v-if="!loading && !error && tasks.length > 0 && selectedTasks.length === 0"
+                class="lnl-ping-chart-empty"
+              >
+                <Empty description="已取消勾选所有探测线路">
+                  <template #extra>
+                    <Button variant="outline" size="xs" class="mt-2 rounded-lg" @click="showAllTasks">
+                      显示全部线路
+                    </Button>
+                  </template>
+                </Empty>
+              </div>
+              <div
+                v-else-if="!loading && !error && !showDelay && !showLoss"
+                class="lnl-ping-chart-empty"
+              >
+                <Empty description="延迟曲线与丢包柱均已隐藏">
+                  <template #extra>
+                    <Button variant="outline" size="xs" class="mt-2 rounded-lg" @click="restoreSeriesVisibility">
+                      恢复延迟与丢包显示
+                    </Button>
+                  </template>
+                </Empty>
+              </div>
+              <div
+                v-else-if="!loading && !error && selectedTasks.length > 0 && timelineData.length === 0"
+                class="lnl-ping-chart-empty"
+              >
+                <Empty description="当前时间窗口暂无延迟样本" />
+              </div>
             </div>
           </section>
         </div>
@@ -1636,7 +1767,7 @@ onUnmounted(() => {
 @keyframes ping-chart-in {
   from {
     opacity: 0;
-    transform: translateY(12px) scale(0.992);
+    transform: translate3d(0, 10px, 0);
   }
   to {
     opacity: 1;
@@ -1661,7 +1792,7 @@ onUnmounted(() => {
 .lnl-ping-plot-head span {
   display: block;
   color: var(--lnl-green);
-  font: 8px/1.4 var(--font-mono);
+  font: 9.5px/1.4 var(--font-mono);
   letter-spacing: 0.14em;
 }
 .lnl-ping-window-tabs {
@@ -1822,7 +1953,7 @@ onUnmounted(() => {
 .lnl-ping-probes-head > div:first-child::before {
   display: none;
   color: var(--lnl-green);
-  font: 8px/1.2 var(--font-mono);
+  font: 9.5px/1.2 var(--font-mono);
   letter-spacing: 0.14em;
   content: 'PROBE MATRIX';
 }
@@ -1830,8 +1961,37 @@ onUnmounted(() => {
   display: inline-block;
   margin-left: 8px;
   color: var(--lnl-green);
-  font: 8px/1.3 var(--font-mono);
+  font: 9.5px/1.3 var(--font-mono);
   letter-spacing: 0.1em;
+}
+.lnl-ping-restore-all {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 2px 7px;
+  border: 1px solid color-mix(in srgb, var(--lnl-green) 36%, var(--lnl-line));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--lnl-green) 8%, transparent);
+  color: var(--lnl-green);
+  font: 600 10px/1.2 var(--font-sans);
+  cursor: pointer;
+  transition:
+    background-color 140ms var(--lnl-ease-out),
+    border-color 140ms var(--lnl-ease-out),
+    transform 120ms var(--lnl-ease-out);
+}
+.lnl-ping-restore-all:active {
+  transform: scale(0.96);
+}
+.lnl-ping-restore-all:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--lnl-green) 48%, transparent);
+  outline-offset: 1px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .lnl-ping-restore-all:hover {
+    background: color-mix(in srgb, var(--lnl-green) 16%, transparent);
+    border-color: var(--lnl-green);
+  }
 }
 .lnl-ping-probes-info {
   flex: none;
@@ -1920,9 +2080,13 @@ onUnmounted(() => {
   min-height: 64px;
   align-items: center;
   padding: 9px 10px;
-  border: 1px solid color-mix(in srgb, var(--lnl-green) 28%, var(--lnl-line));
+  border: 1px solid color-mix(in srgb, var(--lnl-probe-color, var(--lnl-green)) 34%, var(--lnl-line));
   border-radius: var(--lnl-radius-inner);
-  background: color-mix(in srgb, var(--lnl-green) 5%, var(--lnl-surface-base, var(--background)));
+  background: color-mix(
+    in srgb,
+    var(--lnl-probe-color, var(--lnl-green)) 6%,
+    var(--lnl-surface-base, var(--background))
+  );
   cursor: pointer;
   color: inherit;
   text-align: left;
@@ -1948,8 +2112,13 @@ onUnmounted(() => {
   }
 }
 .lnl-ping-probe.is-disabled {
+  border-style: dashed;
   border-color: var(--lnl-line);
   background: transparent;
+}
+.lnl-ping-probe.is-solo {
+  border-color: var(--lnl-probe-color, var(--lnl-green));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--lnl-probe-color, var(--lnl-green)) 45%, transparent);
 }
 .lnl-ping-probe::before {
   position: absolute;
@@ -1976,7 +2145,7 @@ onUnmounted(() => {
   grid-column: 1 / -1;
   align-self: start;
   display: grid;
-  grid-template-columns: 6px minmax(0, 1fr) 14px;
+  grid-template-columns: 6px minmax(0, 1fr) auto;
   gap: 6px;
   align-items: start;
   min-height: 16px;
@@ -1997,7 +2166,7 @@ onUnmounted(() => {
   height: 14px;
   align-items: center;
   justify-content: center;
-  color: var(--lnl-green);
+  color: var(--lnl-probe-color, var(--lnl-green));
   font-size: 12px;
   line-height: 1;
   transition:
@@ -2009,12 +2178,13 @@ onUnmounted(() => {
   transform: scale(0.65);
 }
 .lnl-ping-probe.is-disabled .lnl-ping-probe-copy i {
-  opacity: 0.45;
+  opacity: 0.36;
+  filter: grayscale(0.7);
   transform: scale(0.85);
 }
 .lnl-ping-probe.is-disabled .lnl-ping-probe-copy strong,
 .lnl-ping-probe.is-disabled .lnl-ping-probe-value {
-  opacity: 0.68;
+  opacity: 0.5;
 }
 .lnl-ping-probe-copy strong {
   display: -webkit-box;
@@ -2050,12 +2220,22 @@ onUnmounted(() => {
   align-items: center;
   gap: 5px;
 }
+.lnl-ping-probe-solo {
+  padding: 1px 5px;
+  border: 1px solid color-mix(in srgb, var(--lnl-probe-color, var(--lnl-green)) 46%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--lnl-probe-color, var(--lnl-green)) 14%, transparent);
+  color: var(--lnl-probe-color, var(--lnl-green));
+  font: 600 9.5px/1.2 var(--font-sans);
+  font-style: normal;
+  white-space: nowrap;
+}
 .lnl-ping-probe-proto {
   padding: 1px 4px;
   border: 1px solid color-mix(in srgb, var(--lnl-line) 76%, transparent);
   border-radius: 4px;
   color: color-mix(in srgb, var(--muted-foreground) 86%, transparent);
-  font: 600 8px/1.15 var(--font-mono);
+  font: 600 9.5px/1.15 var(--font-mono);
   font-style: normal;
   letter-spacing: 0.04em;
 }
@@ -2122,10 +2302,42 @@ onUnmounted(() => {
   align-items: center;
   gap: 5px;
   margin-right: 5px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
   color: var(--muted-foreground) !important;
-  font-size: 8px !important;
-  letter-spacing: 0.1em !important;
+  font: 500 9.5px/1.2 var(--font-mono) !important;
+  letter-spacing: 0.08em !important;
   white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color 140ms ease,
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+.lnl-ping-live-state:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--lnl-green) 48%, transparent);
+  outline-offset: 1px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .lnl-ping-live-state:hover:not(:disabled) {
+    border-color: var(--lnl-line);
+    background: var(--lnl-surface-inner);
+    color: var(--foreground) !important;
+  }
+}
+.lnl-ping-live-state:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+@media (pointer: coarse) {
+  .lnl-ping-window-tab,
+  .lnl-ping-select-action,
+  .lnl-ping-chart-action,
+  .lnl-ping-live-state {
+    min-height: 44px;
+  }
 }
 .lnl-ping-live-state i {
   width: 5px;
@@ -2151,6 +2363,14 @@ onUnmounted(() => {
   padding: 6px 10px 10px;
   border-radius: 0 0 var(--lnl-radius-inner) var(--lnl-radius-inner);
   background: linear-gradient(180deg, color-mix(in srgb, var(--lnl-green) 2.5%, transparent), transparent 48%);
+}
+.lnl-ping-chart-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
 }
 .lnl-ping-chart :deep(.echarts) {
   width: 100%;
@@ -2364,8 +2584,8 @@ html.dark:not([data-ui-style='editorial']) .lnl-ping-probes-head {
   box-shadow: inset 0 1px rgb(255 255 255 / 2%);
 }
 html.dark:not([data-ui-style='editorial']) .lnl-ping-probe {
-  border-color: color-mix(in srgb, var(--lnl-green) 34%, var(--lnl-line-strong));
-  background: color-mix(in srgb, var(--lnl-green) 6%, var(--lnl-surface-raised));
+  border-color: color-mix(in srgb, var(--lnl-probe-color, var(--lnl-green)) 36%, var(--lnl-line-strong));
+  background: color-mix(in srgb, var(--lnl-probe-color, var(--lnl-green)) 8%, var(--lnl-surface-raised));
   box-shadow: inset 0 1px rgb(255 255 255 / 2%);
 }
 html.dark:not([data-ui-style='editorial']) .lnl-ping-probe-skeleton-card {
@@ -2373,6 +2593,7 @@ html.dark:not([data-ui-style='editorial']) .lnl-ping-probe-skeleton-card {
   background: color-mix(in srgb, var(--lnl-green) 4%, var(--lnl-surface-raised));
 }
 html.dark:not([data-ui-style='editorial']) .lnl-ping-probe.is-disabled {
+  border-style: dashed;
   border-color: color-mix(in srgb, var(--lnl-line-strong) 52%, transparent);
   background: transparent;
   box-shadow: none;

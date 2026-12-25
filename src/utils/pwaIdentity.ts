@@ -66,14 +66,40 @@ function buildBundledIcons(): ManifestIconEntry[] {
   ]
 }
 
-function loadHtmlImage(src: string, useCors: boolean): Promise<HTMLImageElement> {
+function loadHtmlImage(src: string, useCors: boolean, timeoutMs = 6_000): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image()
+    let settled = false
+    const timer = window.setTimeout(() => {
+      if (settled)
+        return
+      settled = true
+      img.onload = null
+      img.onerror = null
+      reject(new Error(`Timed out decoding icon: ${src}`))
+    }, timeoutMs)
+    const cleanup = () => {
+      window.clearTimeout(timer)
+      img.onload = null
+      img.onerror = null
+    }
     if (useCors)
       img.crossOrigin = 'anonymous'
     img.decoding = 'async'
-    img.onload = () => resolve(img)
-    img.onerror = () => reject(new Error(`Failed to decode icon: ${src}`))
+    img.onload = () => {
+      if (settled)
+        return
+      settled = true
+      cleanup()
+      resolve(img)
+    }
+    img.onerror = () => {
+      if (settled)
+        return
+      settled = true
+      cleanup()
+      reject(new Error(`Failed to decode icon: ${src}`))
+    }
     img.src = src
   })
 }
@@ -322,7 +348,7 @@ async function resolveSiteIcons(brandLogoUrl: string, maskableBg: string): Promi
   const normalizedUrl = new URL(brandLogoUrl || '/favicon.ico', location.origin).href
   const hasExplicitBrandLogo = normalizedUrl !== defaultFaviconHref
   const customHeadIconUrl = detectCustomHeadIconUrl(defaultFaviconHref)
-  const cacheKey = `${normalizedUrl}|${customHeadIconUrl ?? ''}`
+  const cacheKey = `${normalizedUrl}|${customHeadIconUrl ?? ''}|${maskableBg}`
   if (cachedIconSignature === cacheKey && cachedIconResult)
     return cachedIconResult
 

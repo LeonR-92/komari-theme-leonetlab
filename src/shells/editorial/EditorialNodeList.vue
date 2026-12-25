@@ -5,6 +5,7 @@ import { computed, watch } from 'vue'
 import BillingPeriodPicker from '@/components/BillingPeriodPicker.vue'
 import { DataTooltip } from '@/components/ui/data-tooltip'
 import { useAppearanceController } from '@/composables/useAppearanceController'
+import { compareNodesByKey, useFilteredNodes } from '@/composables/useFilteredNodes'
 import { useFinanceRates } from '@/composables/useFinanceRates'
 import { useMotionPreference } from '@/composables/useMotionPreference'
 import { useStaggeredReveal } from '@/composables/useStaggeredReveal'
@@ -25,7 +26,7 @@ import {
 import { isMobileLike, MOBILE_NO_MOVE_CLASS } from '@/utils/mobilePerf'
 import { getOSImage, getOSName } from '@/utils/osImageHelper'
 import { getRegionDisplayName, getRegionFlagUrl } from '@/utils/regionHelper'
-import { getDaysUntilExpired, getExpireStatus, getExpireTextClass } from '@/utils/tagHelper'
+import { getDaysUntilExpired, getExpireStatus, getExpireTextClass, parseTags } from '@/utils/tagHelper'
 import { useVisibleMinuteClock } from '@/utils/visibleMinuteClock'
 
 const props = defineProps<{
@@ -42,7 +43,8 @@ const emit = defineEmits<{
 const appStore = useAppStore()
 const minuteClock = useVisibleMinuteClock()
 const { motionReduced } = useMotionPreference()
-const { shellMorphActive } = useAppearanceController()
+const { shellMorphActive, closeAppearancePanel } = useAppearanceController()
+const { toggleListSort } = useFilteredNodes()
 const { rates: exchangeRates, conversionAvailable, ensureFinanceRates } = useFinanceRates()
 
 const METRIC_WHITESPACE_PATTERN = /\s+/g
@@ -50,7 +52,7 @@ const compactMetric = (value: string) => value.replace(METRIC_WHITESPACE_PATTERN
 const formatBytes = (bytes: number) => compactMetric(formatBytesWithConfig(bytes, appStore.byteDecimals))
 const formatBytesPerSecond = (bytes: number) => compactMetric(formatBytesPerSecondWithConfig(bytes, appStore.byteDecimals))
 
-type EditorialSortKey = '' | 'name' | 'status' | 'cpu' | 'mem' | 'disk' | 'rate' | 'traffic'
+type EditorialSortKey = '' | 'name' | 'status' | 'cpu' | 'mem' | 'disk' | 'speed' | 'traffic'
 
 interface EditorialColumnConfig {
   key: EditorialSortKey | 'ping' | 'finance'
@@ -65,13 +67,13 @@ const columns: EditorialColumnConfig[] = [
   { key: 'cpu', label: 'CPU', sortable: true },
   { key: 'mem', label: '内存', sortable: true },
   { key: 'disk', label: '磁盘', sortable: true },
-  { key: 'rate', label: '实时吞吐', sortable: true },
+  { key: 'speed', label: '实时吞吐', sortable: true },
   { key: 'traffic', label: '累计流量', sortable: true },
   { key: 'ping', label: '网络质量', sortable: false },
   { key: 'finance', label: '费用', sortable: false, alignRight: true },
 ]
 
-const sortKey = computed<EditorialSortKey>(() => (appStore.nodeSortKey || '') as EditorialSortKey)
+const sortKey = computed<EditorialSortKey>(() => (appStore.nodeSortKey === 'rate' ? 'speed' : (appStore.nodeSortKey || '')) as EditorialSortKey)
 const sortDir = computed<1 | -1>(() => appStore.nodeSortOrder === 'desc' ? -1 : 1)
 const mobileSortOptions: Array<{ key: EditorialSortKey, label: string }> = [
   { key: '', label: '默认' },
@@ -79,7 +81,7 @@ const mobileSortOptions: Array<{ key: EditorialSortKey, label: string }> = [
   { key: 'status', label: '状态' },
   { key: 'cpu', label: 'CPU' },
   { key: 'mem', label: '内存' },
-  { key: 'rate', label: '速率' },
+  { key: 'speed', label: '速率' },
 ]
 
 function formatPercent(value: number, total: number): number {
@@ -105,30 +107,8 @@ const sortedNodes = computed(() => {
   const key = sortKey.value
   if (!key)
     return list
-  const dir = sortDir.value
-  return list.sort((a, b) => {
-    switch (key) {
-      case 'name': {
-        const va = (a.name || '').toLowerCase()
-        const vb = (b.name || '').toLowerCase()
-        return dir * (va < vb ? -1 : va > vb ? 1 : 0)
-      }
-      case 'status':
-        return dir * (((a.online ? 1 : 0) - (b.online ? 1 : 0)) || ((a.uptime ?? 0) - (b.uptime ?? 0)))
-      case 'cpu':
-        return dir * ((a.cpu ?? 0) - (b.cpu ?? 0))
-      case 'mem':
-        return dir * (formatPercent(a.ram ?? 0, a.mem_total ?? 0) - formatPercent(b.ram ?? 0, b.mem_total ?? 0))
-      case 'disk':
-        return dir * (formatPercent(a.disk ?? 0, a.disk_total ?? 0) - formatPercent(b.disk ?? 0, b.disk_total ?? 0))
-      case 'rate':
-        return dir * (((a.net_out ?? 0) + (a.net_in ?? 0)) - ((b.net_out ?? 0) + (b.net_in ?? 0)))
-      case 'traffic':
-        return dir * (getTrafficUsed(a) - getTrafficUsed(b))
-      default:
-        return 0
-    }
-  })
+  const order = appStore.nodeSortOrder === 'desc' ? 'desc' : 'asc'
+  return list.sort((a, b) => compareNodesByKey(a, b, key, order))
 })
 
 const { revealActive: rowRevealActive, cancelReveal: cancelRowReveal } = useStaggeredReveal({
@@ -150,39 +130,33 @@ function applyMobileSort(key: EditorialSortKey) {
     appStore.nodeSortOrder = 'asc'
     return
   }
-  if (appStore.nodeSortKey === key) {
-    if (appStore.nodeSortOrder === 'asc') {
-      appStore.nodeSortOrder = 'desc'
-    }
-    else {
-      appStore.nodeSortKey = null
-      appStore.nodeSortOrder = 'asc'
-    }
-  }
-  else {
-    appStore.nodeSortKey = key
-    appStore.nodeSortOrder = key === 'name' ? 'asc' : 'desc'
-  }
+  toggleListSort(key)
 }
 
 function handleSort(col: EditorialColumnConfig) {
   if (!col.sortable)
     return
   cancelRowReveal()
-  const nextKey = col.key as EditorialSortKey
-  if (appStore.nodeSortKey === nextKey) {
-    if (appStore.nodeSortOrder === 'asc') {
-      appStore.nodeSortOrder = 'desc'
-    }
-    else {
-      appStore.nodeSortKey = null
-      appStore.nodeSortOrder = 'asc'
-    }
+  toggleListSort(col.key)
+}
+
+function toggleTagFilter(tag: string) {
+  appStore.nodeTagFilter = appStore.nodeTagFilter === tag ? '' : tag
+}
+
+function getCustomTags(node: NodeData): string[] {
+  return parseTags(node.tags).map(t => t.text)
+}
+
+function handleRowSurfaceClick(event: MouseEvent, node: NodeData) {
+  const target = event.target as HTMLElement | null
+  if (target?.closest('a, button, input, select, [role="button"]'))
+    return
+  if (event.metaKey || event.ctrlKey) {
+    window.open(`/instance/${encodeURIComponent(node.uuid)}`, '_blank', 'noopener')
+    return
   }
-  else {
-    appStore.nodeSortKey = nextKey
-    appStore.nodeSortOrder = nextKey === 'name' ? 'asc' : 'desc'
-  }
+  emit('click', node)
 }
 
 function getTrafficCycleLabel(node: NodeData): string | null {
@@ -295,36 +269,38 @@ watch(
       </button>
     </div>
 
-    <div class="ed-list-head">
+    <div class="ed-list-head" role="row">
       <div
         v-for="col in columns"
         :key="col.key"
+        role="columnheader"
         class="ed-list-head-col"
         :class="[
-          col.sortable && 'is-sortable',
           col.sortable && sortKey === col.key && 'is-sorted',
           col.alignRight && 'justify-end text-right',
         ]"
-        :role="col.sortable ? 'button' : undefined"
-        :tabindex="col.sortable ? 0 : undefined"
         :aria-sort="col.sortable ? (sortKey === col.key ? (sortDir === 1 ? 'ascending' : 'descending') : 'none') : undefined"
-        :aria-label="col.sortable ? `按${col.label}排序` : undefined"
-        @click="handleSort(col)"
-        @keydown.enter.prevent="handleSort(col)"
-        @keydown.space.prevent="handleSort(col)"
       >
-        <span>{{ col.label }}</span>
-        <i
+        <button
           v-if="col.sortable"
-          class="ed-sort-indicator"
-          :class="{ 'is-active': sortKey === col.key, 'is-desc': sortKey === col.key && sortDir === -1 }"
-          aria-hidden="true"
-        >{{ sortKey === col.key ? '↑' : '↕' }}</i>
+          type="button"
+          class="ed-list-head-btn"
+          :aria-label="`按${col.label}排序`"
+          @click="handleSort(col)"
+        >
+          <span>{{ col.label }}</span>
+          <i
+            class="ed-sort-indicator"
+            :class="{ 'is-active': sortKey === col.key, 'is-desc': sortKey === col.key && sortDir === -1 }"
+            aria-hidden="true"
+          >{{ sortKey === col.key ? '↑' : '↕' }}</i>
+        </button>
+        <span v-else>{{ col.label }}</span>
       </div>
     </div>
 
     <TransitionGroup
-      :appear="false"
+      :appear="!motionReduced && !shellMorphActive && !props.suppressAppear"
       :css="!motionReduced"
       :move-class="isMobileLike ? MOBILE_NO_MOVE_CLASS : 'ed-list-move'"
       name="ed-list"
@@ -340,35 +316,51 @@ watch(
         class="ed-list-row"
         :class="{ 'is-offline': !node.online, 'is-initial-rise': rowRevealActive }"
         :style="{ '--ed-row-delay': `${Math.min(index, 13) * 38}ms` }"
-        role="link"
-        tabindex="0"
-        :aria-label="`${node.name} 节点详情`"
-        @click="emit('click', node)"
-        @keydown.enter.self="emit('click', node)"
-        @keydown.space.prevent.self="emit('click', node)"
+        @click="handleRowSurfaceClick($event, node)"
       >
         <div class="ed-cell-name">
-          <img
-            v-if="node.region?.trim()"
-            :src="getRegionFlagUrl(node.region)"
-            :alt="getRegionDisplayName(node.region)"
-            class="ed-row-flag"
-          >
-          <img
-            v-if="node.os"
-            :src="getOSImage(node.os)"
-            :alt="getOSName(node.os)"
-            class="ed-row-os"
-          >
-          <strong class="ed-serif">{{ node.name }}</strong>
-          <span v-if="appStore.isLoggedIn && node.hidden" class="ed-row-hidden">已隐藏</span>
-          <span
-            v-if="getExpiryBadge(node)"
-            class="ed-row-expiry"
-            :class="getExpiryBadge(node)?.className"
-          >
-            {{ getExpiryBadge(node)?.text }}
-          </span>
+          <div class="ed-cell-name-main">
+            <img
+              v-if="node.region?.trim()"
+              :src="getRegionFlagUrl(node.region)"
+              :alt="getRegionDisplayName(node.region)"
+              class="ed-row-flag"
+            >
+            <img
+              v-if="node.os"
+              :src="getOSImage(node.os)"
+              :alt="getOSName(node.os)"
+              class="ed-row-os"
+            >
+            <RouterLink
+              :to="{ name: 'instance-detail', params: { id: node.uuid } }"
+              class="ed-row-link ed-serif"
+              @click.stop="closeAppearancePanel(false)"
+            >
+              {{ node.name }}
+            </RouterLink>
+            <span v-if="appStore.isLoggedIn && node.hidden" class="ed-row-hidden">已隐藏</span>
+            <span
+              v-if="getExpiryBadge(node)"
+              class="ed-row-expiry"
+              :class="getExpiryBadge(node)?.className"
+            >
+              {{ getExpiryBadge(node)?.text }}
+            </span>
+          </div>
+          <div v-if="getCustomTags(node).length > 0" class="ed-row-tags">
+            <button
+              v-for="(tag, tagIndex) in getCustomTags(node).slice(0, 3)"
+              :key="`${tag}-${tagIndex}`"
+              type="button"
+              class="ed-row-tag-btn"
+              :class="{ 'is-active': appStore.nodeTagFilter === tag }"
+              :aria-pressed="appStore.nodeTagFilter === tag"
+              @click.stop="toggleTagFilter(tag)"
+            >
+              {{ tag }}
+            </button>
+          </div>
         </div>
 
         <div class="ed-cell-status">
@@ -546,29 +538,40 @@ watch(
   gap: 4px;
 }
 
-.ed-list-head-col.is-sortable {
+.ed-list-head-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
   cursor: pointer;
   user-select: none;
-  border-radius: 5px;
   transition:
     color 150ms ease,
     transform 120ms var(--ed-ease-reveal);
 }
 
-.ed-list-head-col.is-sortable:active {
+.ed-list-head-btn:active {
   transform: scale(0.97);
 }
 
-.ed-list-head-col.is-sortable:focus-visible {
+.ed-list-head-btn:focus-visible {
   outline: 2px solid var(--ed-accent);
   outline-offset: 2px;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .ed-list-head-col.is-sortable:hover {
+  .ed-list-head-btn:hover {
     color: var(--ed-ink);
   }
-  .ed-list-head-col.is-sortable:hover .ed-sort-indicator {
+  .ed-list-head-btn:hover .ed-sort-indicator {
     opacity: 0.8;
   }
 }
@@ -620,10 +623,11 @@ watch(
   cursor: pointer;
   transition:
     background-color 160ms ease,
+    box-shadow 160ms ease,
     transform 140ms var(--ed-ease-reveal);
 }
 
-.ed-list-row:active:not(:has(button:active)) {
+.ed-list-row:active:not(:has(button:active, a:active)) {
   transform: scale(0.996);
 }
 
@@ -668,7 +672,7 @@ watch(
   }
 }
 
-.ed-list-row:focus-visible {
+.ed-list-row:has(.ed-row-link:focus-visible) {
   outline: 2px solid var(--ed-accent);
   outline-offset: -2px;
 }
@@ -681,32 +685,81 @@ watch(
   grid-column: 1 / -1;
   display: flex;
   min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ed-cell-name-main {
+  display: flex;
+  min-width: 0;
   align-items: center;
   gap: 8px;
 }
 
-@media (min-width: 640px) and (max-width: 1023px) {
-  .ed-list-row {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
+.ed-row-link {
+  overflow: hidden;
+  color: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
-  .ed-cell-status {
-    grid-column: 1 / -1;
+.ed-row-link:focus-visible {
+  outline: none;
+}
+
+.ed-row-tags {
+  display: flex;
+  min-width: 0;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.ed-row-tag-btn {
+  flex: none;
+  max-width: 96px;
+  overflow: hidden;
+  padding: 1px 6px;
+  border: 1px solid var(--ed-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ed-muted);
+  font: 500 10px/1.3 var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color 140ms ease,
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.ed-row-tag-btn:focus-visible {
+  outline: 2px solid var(--ed-accent);
+  outline-offset: 1px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ed-row-tag-btn:hover {
+    border-color: color-mix(in srgb, var(--ed-accent) 44%, var(--ed-line-strong));
+    color: var(--ed-ink);
   }
+}
+
+.ed-row-tag-btn.is-active {
+  border-color: color-mix(in srgb, var(--ed-accent) 46%, var(--ed-line-strong));
+  background: var(--ed-accent-tint);
+  color: var(--ed-accent-text, var(--ed-accent-deep));
 }
 
 @media (min-width: 1024px) {
   .ed-cell-name {
     grid-column: auto;
   }
-}
-
-.ed-cell-name strong {
-  overflow: hidden;
-  font-size: 15px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .ed-row-expiry {
@@ -799,7 +852,9 @@ watch(
   height: 100%;
   border-radius: 999px;
   transform-origin: left center;
-  transition: transform 320ms var(--ed-ease-reveal);
+  transition:
+    transform 320ms var(--ed-ease-reveal),
+    background-color 260ms ease;
 }
 
 .ed-row-meter.is-ok > span {
@@ -967,7 +1022,9 @@ watch(
   animation: none;
 }
 
-.ed-list-wrap.is-motion-reduced .ed-list-enter-active {
+.ed-list-wrap.is-motion-reduced .ed-list-enter-active,
+.ed-list-wrap.is-motion-reduced .ed-list-leave-active,
+.ed-list-wrap.is-motion-reduced .ed-list-move {
   transition: none;
   transition-delay: 0ms;
 }
@@ -981,12 +1038,21 @@ watch(
   transform: none;
 }
 
+@media (pointer: coarse) {
+  .ed-mobile-sort-pill,
+  .ed-row-ping-btn {
+    min-height: 44px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ed-list-row.is-initial-rise {
     animation: none;
   }
 
-  .ed-list-enter-active {
+  .ed-list-enter-active,
+  .ed-list-leave-active,
+  .ed-list-move {
     transition: none;
     transition-delay: 0ms;
   }

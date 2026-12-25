@@ -4,6 +4,7 @@ import { Icon } from '@iconify/vue'
 import { computed, watch } from 'vue'
 import BillingPeriodPicker from '@/components/BillingPeriodPicker.vue'
 import { DataTooltip } from '@/components/ui/data-tooltip'
+import { useAppearanceController } from '@/composables/useAppearanceController'
 import { useFinanceRates } from '@/composables/useFinanceRates'
 import { useMotionPreference } from '@/composables/useMotionPreference'
 import { useNodePingDisplay } from '@/composables/useNodePingDisplay'
@@ -37,6 +38,7 @@ const emit = defineEmits<{
 const appStore = useAppStore()
 const minuteClock = useVisibleMinuteClock()
 const { motionReduced } = useMotionPreference()
+const { closeAppearancePanel } = useAppearanceController()
 const { rates: exchangeRates, conversionAvailable, ensureFinanceRates } = useFinanceRates()
 
 const METRIC_WHITESPACE_PATTERN = /\s+/g
@@ -142,7 +144,20 @@ watch(
   { immediate: true },
 )
 
-const customTags = computed(() => parseTags(props.node.tags).map(t => t.text).slice(0, 3))
+const allCustomTags = computed(() => parseTags(props.node.tags).map(t => t.text))
+const customTags = computed(() => allCustomTags.value.slice(0, 3))
+const overflowTags = computed(() => allCustomTags.value.slice(3))
+
+function handleCardSurfaceClick(event: MouseEvent) {
+  const target = event.target as HTMLElement | null
+  if (target?.closest('a, button, input, select, [role="button"]'))
+    return
+  if (event.metaKey || event.ctrlKey) {
+    window.open(`/instance/${encodeURIComponent(props.node.uuid)}`, '_blank', 'noopener')
+    return
+  }
+  emit('click')
+}
 
 function toneClass(status: string): string {
   if (status === 'error')
@@ -161,12 +176,7 @@ function toneClass(status: string): string {
       'is-compact': appStore.nodeCardDensity === 'compact',
       'is-motion-reduced': motionReduced,
     }"
-    role="link"
-    tabindex="0"
-    :aria-label="`${props.node.name} 节点详情`"
-    @click="emit('click')"
-    @keydown.enter.self="emit('click')"
-    @keydown.space.prevent.self="emit('click')"
+    @click="handleCardSurfaceClick"
   >
     <header class="ed-card-head">
       <div class="ed-card-identity">
@@ -183,7 +193,13 @@ function toneClass(status: string): string {
           class="ed-card-os"
         >
         <h3 class="ed-card-title ed-serif">
-          {{ props.node.name }}
+          <RouterLink
+            :to="{ name: 'instance-detail', params: { id: props.node.uuid } }"
+            class="ed-card-title-link"
+            @click.stop="closeAppearancePanel(false)"
+          >
+            {{ props.node.name }}
+          </RouterLink>
         </h3>
         <DataTooltip
           v-if="publicRemarkText"
@@ -270,7 +286,7 @@ function toneClass(status: string): string {
           <div class="ed-metric-bar is-slate">
             <span :style="{ transform: `scaleX(${props.node.online && hasTrafficLimit ? trafficPercentage / 100 : props.node.online ? 1 : 0})`, opacity: hasTrafficLimit ? 1 : 0.28 }" />
           </div>
-          <strong class="ed-metric-val">{{ hasTrafficLimit ? `${trafficPercentage.toFixed(0)}%` : '无限额' }}</strong>
+          <strong class="ed-metric-val">{{ hasTrafficLimit ? `${trafficPercentage.toFixed(1)}%` : '无限额' }}</strong>
         </div>
 
         <div v-if="liveGpuCount > 0" class="ed-metric-row">
@@ -403,10 +419,20 @@ function toneClass(status: string): string {
           type="button"
           class="ed-card-tag-btn"
           :class="{ 'is-active': appStore.nodeTagFilter === tag }"
+          :aria-pressed="appStore.nodeTagFilter === tag"
           @click.stop="toggleTagFilter(tag)"
         >
           {{ tag }}
         </button>
+        <DataTooltip
+          v-if="overflowTags.length > 0"
+          portal
+          placement="top"
+          :content="overflowTags.join(' · ')"
+          content-class="max-w-[220px] px-2.5 py-1.5 text-[11px]"
+        >
+          <span class="ed-tag-more" :aria-label="`另外 ${overflowTags.length} 个标签：${overflowTags.join('、')}`">+{{ overflowTags.length }}</span>
+        </DataTooltip>
         <template v-if="!customTags.length && !props.node.auto_renewal && !(appStore.isLoggedIn && props.node.hidden)">
           <span v-if="props.node.virtualization?.trim()" class="ed-tag-meta">{{ props.node.virtualization.trim().toUpperCase() }}</span>
           <span v-if="props.node.arch?.trim()" class="ed-tag-meta">{{ props.node.arch.trim() }}</span>
@@ -474,13 +500,23 @@ function toneClass(status: string): string {
   }
 }
 
-.ed-node-card:active:not(:has(button:active)) {
+.ed-node-card:active:not(:has(button:active, a:active)) {
   transform: scale(0.992);
+  transition-duration: 110ms;
 }
 
-.ed-node-card:focus-visible {
+.ed-node-card:has(.ed-card-title-link:focus-visible) {
   outline: 2px solid var(--ed-accent);
   outline-offset: 2px;
+}
+
+.ed-card-title-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.ed-card-title-link:focus-visible {
+  outline: none;
 }
 
 .ed-card-head {
@@ -724,7 +760,9 @@ function toneClass(status: string): string {
   height: 100%;
   border-radius: 999px;
   transform-origin: left center;
-  transition: transform 360ms var(--ed-ease-reveal);
+  transition:
+    transform 360ms var(--ed-ease-reveal),
+    background-color 260ms ease;
 }
 
 .ed-metric-bar.is-ok > span {
@@ -829,11 +867,32 @@ function toneClass(status: string): string {
     background-color 140ms var(--lnl-ease-out);
 }
 
-.ed-card-tag-btn:hover,
+.ed-card-tag-btn:focus-visible {
+  outline: 2px solid var(--ed-accent);
+  outline-offset: 1px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ed-card-tag-btn:hover {
+    border-color: color-mix(in srgb, var(--ed-accent) 44%, var(--ed-line-strong));
+    background: var(--ed-accent-tint);
+    color: var(--ed-accent-deep);
+  }
+}
+
 .ed-card-tag-btn.is-active {
   border-color: color-mix(in srgb, var(--ed-accent) 44%, var(--ed-line-strong));
   background: var(--ed-accent-tint);
   color: var(--ed-accent-deep);
+}
+
+.ed-tag-more {
+  padding: 2px 6px;
+  border: 1px dashed var(--ed-line-strong);
+  border-radius: 999px;
+  color: var(--ed-muted);
+  font: 500 10px/1.3 var(--font-num);
+  cursor: help;
 }
 
 .ed-tag-hidden {
@@ -1006,5 +1065,15 @@ function toneClass(status: string): string {
   .ed-card-ping :deep([data-node-ping-bar]:hover) {
     transform: none;
   }
+}
+</style>
+
+<style>
+html.dark .ed-tag-hidden {
+  color: #fbbf24;
+}
+
+html.dark .ed-card-tag-btn.is-active {
+  color: var(--ed-accent);
 }
 </style>

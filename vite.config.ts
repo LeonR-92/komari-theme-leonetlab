@@ -53,6 +53,7 @@ function shouldIgnoreRollupWarning(warning: { code?: string, id?: string }): boo
  * theme.zip
  * ├── komari-theme.json
  * ├── preview.png
+ * ├── LICENSE
  * └── dist/
  */
 function komariThemeZip(): Plugin {
@@ -64,6 +65,7 @@ function komariThemeZip(): Plugin {
       const distDir = resolve(__dirname, 'dist')
       const themeJsonPath = resolve(__dirname, 'komari-theme.json')
       const previewPath = resolve(__dirname, 'docs/preview.png')
+      const licensePath = resolve(__dirname, 'LICENSE')
       const outputPath = resolve(__dirname, zipFileName)
 
       if (!existsSync(distDir)) {
@@ -94,6 +96,10 @@ function komariThemeZip(): Plugin {
 
         if (existsSync(previewPath)) {
           archive.file(previewPath, { name: 'preview.png' })
+        }
+
+        if (existsSync(licensePath)) {
+          archive.file(licensePath, { name: 'LICENSE' })
         }
 
         archive.directory(distDir, 'dist')

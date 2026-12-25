@@ -177,6 +177,30 @@ function handleDocumentKeydown(event: KeyboardEvent) {
     closeAppearancePanel(true)
     return
   }
+  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+    const active = document.activeElement as HTMLElement | null
+    const fieldset = active?.closest('fieldset')
+    if (active && fieldset && appearancePanel.value?.contains(fieldset)) {
+      const buttons = Array.from(fieldset.querySelectorAll<HTMLButtonElement>('button:not([disabled])')).filter(el => el.offsetParent !== null)
+      const index = buttons.indexOf(active as HTMLButtonElement)
+      if (index !== -1 && buttons.length > 1) {
+        event.preventDefault()
+        const isGrid = Boolean(active.closest('.lnl-palette-grid'))
+        const cols = isGrid ? 2 : buttons.length
+        let nextIndex = index
+        if (event.key === 'ArrowRight')
+          nextIndex = (index + 1) % buttons.length
+        else if (event.key === 'ArrowLeft')
+          nextIndex = (index - 1 + buttons.length) % buttons.length
+        else if (event.key === 'ArrowDown')
+          nextIndex = (index + cols) % buttons.length
+        else if (event.key === 'ArrowUp')
+          nextIndex = (index - cols + buttons.length) % buttons.length
+        buttons[nextIndex]?.focus({ preventScroll: true })
+        return
+      }
+    }
+  }
   if (event.key === 'Tab') {
     const focusables = getPanelFocusableElements()
     if (!focusables.length)
@@ -243,7 +267,7 @@ onUnmounted(() => {
         <header>
           <div><span>APPEARANCE</span><strong>外观设置</strong></div>
           <button type="button" class="lnl-appearance-close" aria-label="关闭外观设置" @click="closeAppearancePanel(true)">
-            ×
+            <Icon icon="lucide:x" :width="15" :height="15" aria-hidden="true" />
           </button>
         </header>
 
@@ -493,7 +517,7 @@ onUnmounted(() => {
 }
 
 .lnl-appearance-panel.is-editorial > header strong {
-  font-family: var(--ed-font-serif, Georgia, 'Songti SC', 'Noto Serif SC', serif);
+  font-family: var(--ed-font-serif, var(--font-display));
   font-size: 16px;
 }
 
@@ -587,7 +611,7 @@ onUnmounted(() => {
   font-size: 24px;
 }
 
-.lnl-appearance-panel button:active {
+.lnl-appearance-panel button:not(.lnl-palette-grid button.active):active {
   transform: scale(0.97);
   background-color: color-mix(in srgb, var(--lnl-green) 13%, var(--lnl-surface-inner));
 }
@@ -610,7 +634,7 @@ onUnmounted(() => {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .lnl-appearance-panel button:hover {
+  .lnl-appearance-panel button:not(.lnl-palette-grid button.active):hover {
     color: var(--foreground);
     background-color: color-mix(in srgb, var(--lnl-green) 8%, var(--lnl-surface-inner));
   }
@@ -632,7 +656,7 @@ onUnmounted(() => {
   .lnl-palette-check {
     transition: none;
   }
-  .lnl-appearance-panel button:active {
+  .lnl-appearance-panel button:not(.lnl-palette-grid button.active):active {
     transform: none;
   }
 }
@@ -688,7 +712,7 @@ onUnmounted(() => {
   box-shadow: 0 4px 12px color-mix(in srgb, var(--lnl-green) 12%, transparent);
   transform: translate3d(calc(var(--palette-col, 0) * (100% + 6px)), calc(var(--palette-row, 0) * (100% + 6px)), 0);
   transition:
-    transform 280ms var(--lnl-ease-spring, cubic-bezier(0.34, 1.32, 0.64, 1)),
+    transform 280ms var(--lnl-ease-spring, cubic-bezier(0.3, 1.14, 0.56, 1)),
     border-color 180ms var(--lnl-ease-out),
     background-color 180ms var(--lnl-ease-out);
   pointer-events: none;
@@ -944,6 +968,19 @@ onUnmounted(() => {
   animation: lnl-theme-fallback-settle 90ms ease-out both;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .lnl-cache-panel-enter-active,
+  .lnl-cache-panel-leave-active {
+    transition: none;
+  }
+
+  .lnl-theme-wipe {
+    animation: none;
+  }
+}
+</style>
+
+<style>
 @keyframes lnl-theme-fallback-reveal {
   from {
     clip-path: circle(0 at var(--theme-x, 100%) var(--theme-y, 0%));
@@ -962,19 +999,6 @@ onUnmounted(() => {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .lnl-cache-panel-enter-active,
-  .lnl-cache-panel-leave-active {
-    transition: none;
-  }
-
-  .lnl-theme-wipe {
-    animation: none;
-  }
-}
-</style>
-
-<style>
 html.dark .lnl-appearance-panel.is-editorial {
   border-color: var(--ed-line-strong, rgba(244, 242, 236, 0.16));
   background: var(--ed-surface-raised, #1e1a17);

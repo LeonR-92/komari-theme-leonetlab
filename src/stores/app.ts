@@ -141,7 +141,7 @@ export const PALETTE_ACCENT_COLORS: Record<ColorPalette, Record<'light' | 'dark'
     dark: { primary: '#74e6b2', secondary: '#75c9d4' },
   },
   aurora: {
-    light: { primary: '#147f87', secondary: '#347fa5' },
+    light: { primary: '#0f7078', secondary: '#347fa5' },
     dark: { primary: '#67e1e7', secondary: '#82baff' },
   },
   cobalt: {
@@ -149,7 +149,7 @@ export const PALETTE_ACCENT_COLORS: Record<ColorPalette, Record<'light' | 'dark'
     dark: { primary: '#82aaff', secondary: '#72d1e7' },
   },
   amber: {
-    light: { primary: '#9a6515', secondary: '#8b7045' },
+    light: { primary: '#8b590f', secondary: '#8b7045' },
     dark: { primary: '#f2bd62', secondary: '#d8a779' },
   },
   violet: {

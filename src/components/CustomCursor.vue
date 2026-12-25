@@ -25,11 +25,11 @@ let ringY = -100
 let dotX = -100
 let dotY = -100
 
-const POSITION_EPSILON = 0.5
-const RING_RETENTION = 0.8
-const DOT_RETENTION = 0.2
+const POSITION_EPSILON = 0.25
+const RING_RETENTION = 0.73
+const DOT_RETENTION = 0.14
 const TEXT_TARGET_SELECTOR = 'input, textarea, select, [contenteditable="true"], [data-native-cursor]'
-const INTERACTIVE_TARGET_SELECTOR = 'a, button, [role="button"], [role="link"], [role="tab"], [role="menuitemradio"], [role="option"], [role="switch"], [data-slot="tabs-trigger"], [tabindex]:not([tabindex="-1"]), .node-card, .lnl-node-row, .ed-node-card, .ed-list-row, [data-custom-cursor="interactive"]'
+const INTERACTIVE_TARGET_SELECTOR = 'a:not([aria-disabled="true"]), button:not(:disabled):not([aria-disabled="true"]), [role="button"]:not([aria-disabled="true"]), [role="link"]:not([aria-disabled="true"]), [role="tab"]:not([aria-disabled="true"]), [role="menuitemradio"]:not([aria-disabled="true"]), [role="option"]:not([aria-disabled="true"]), [role="switch"]:not([aria-disabled="true"]), [data-slot="tabs-trigger"]:not([data-disabled]), [tabindex]:not([tabindex="-1"]):not(:disabled):not([aria-disabled="true"]), .node-card, .lnl-node-row, .ed-node-card, .ed-list-row, [data-custom-cursor="interactive"]'
 
 function stopFrame() {
   if (frame)
@@ -300,9 +300,14 @@ onUnmounted(() => {
 
 .lnl-custom-cursor-ring.is-interactive {
   border-color: color-mix(in srgb, var(--lnl-green) 88%, var(--foreground));
+  border-width: 1px;
   background: color-mix(in srgb, var(--lnl-green) 9%, transparent);
   box-shadow: 0 0 30px color-mix(in srgb, var(--lnl-green) 13%, transparent);
   scale: calc(56 / 36);
+}
+
+.lnl-custom-cursor-dot.is-interactive {
+  scale: 0.8;
 }
 
 .lnl-custom-cursor-ring.is-pressed {

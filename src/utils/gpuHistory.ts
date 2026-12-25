@@ -27,12 +27,13 @@ export function alignGpuHistorySeries(
   options: AlignGpuHistoryOptions = {},
 ) {
   const toleranceMs = Math.max(0, options.toleranceMs ?? 5_000)
+  const MIN_VALID_EPOCH_MS = Date.UTC(1971, 0, 1)
 
   const parsedBySeries = series.map(({ points }) => {
     const valid: Array<{ time: number, value: number | null }> = []
     for (const point of points) {
       const time = Date.parse(point.time)
-      if (!Number.isFinite(time))
+      if (!Number.isFinite(time) || time < MIN_VALID_EPOCH_MS)
         continue
       const value = typeof point.value === 'number' && Number.isFinite(point.value) ? point.value : null
       valid.push({ time, value })
@@ -63,15 +64,24 @@ export function alignGpuHistorySeries(
       ? end - Math.ceil(totalMs / intervalMs) * intervalMs
       : firstDataTime
 
+    const MAX_GRID_SLOTS = 2000
+    const safeStart = Number.isFinite(start) && start >= MIN_VALID_EPOCH_MS ? start : Math.max(MIN_VALID_EPOCH_MS, firstDataTime)
+    const safeEnd = Number.isFinite(end) && end >= safeStart ? end : safeStart
+    const effectiveIntervalMs = (safeEnd - safeStart) / intervalMs > MAX_GRID_SLOTS
+      ? Math.ceil((safeEnd - safeStart) / MAX_GRID_SLOTS)
+      : intervalMs
     const timestamps: number[] = []
-    for (let t = start; t <= end; t += intervalMs)
+    for (let t = safeStart; t <= safeEnd && timestamps.length <= MAX_GRID_SLOTS; t += effectiveIntervalMs) {
       timestamps.push(t)
+      if (t + effectiveIntervalMs <= t)
+        break
+    }
 
     const matchTolerance = Math.max(toleranceMs, intervalMs * 0.6)
     const valuesBySeries = parsedBySeries.map((points) => {
       const slots = new Map<number, { value: number | null, distance: number }>()
       for (const point of points) {
-        const slotIndex = Math.round((point.time - start) / intervalMs)
+        const slotIndex = Math.round((point.time - safeStart) / effectiveIntervalMs)
         if (slotIndex < 0 || slotIndex >= timestamps.length)
           continue
         const slotTime = timestamps[slotIndex]

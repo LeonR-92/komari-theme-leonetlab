@@ -559,11 +559,9 @@ function getPriceCNY(node: NodeData, exchangeRates: ExchangeRates): number {
 async function fetchExchangeRates(): Promise<ExchangeRates | null> {
   for (const api of EXCHANGE_RATE_APIS) {
     try {
-      const response = await fetchWithTimeout(api.url)
-      if (!response.ok)
+      const data = await fetchJsonWithTimeout(api.url)
+      if (data === null)
         continue
-
-      const data = await response.json()
       const rates = sanitizeExchangeRates(api.parse(data))
       if (rates)
         return rates
@@ -576,16 +574,19 @@ async function fetchExchangeRates(): Promise<ExchangeRates | null> {
   return null
 }
 
-async function fetchWithTimeout(url: string, timeoutMs = 5000): Promise<Response> {
+async function fetchJsonWithTimeout(url: string, timeoutMs = 5000): Promise<unknown> {
   const controller = new AbortController()
   const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs)
 
   try {
-    return await fetch(url, {
+    const response = await fetch(url, {
       signal: controller.signal,
       credentials: 'omit',
       referrerPolicy: 'no-referrer',
     })
+    if (!response.ok)
+      return null
+    return await response.json()
   }
   finally {
     window.clearTimeout(timeoutId)

@@ -228,10 +228,12 @@ export function fillMissingTimePoints<T extends { time?: string, updated_at?: st
     return raw ? Date.parse(raw) : Number.NaN
   }
 
-  // 预计算时间戳并剔除非法记录，避免无效日期污染排序和补点。
+  const MIN_VALID_EPOCH_MS = Date.UTC(1971, 0, 1)
+
+  // 预计算时间戳并剔除非法与 Go 零值记录，避免无效日期污染排序和补点。
   const timedData = data
     .map(item => ({ item, timeMs: getTime(item) }))
-    .filter(entry => Number.isFinite(entry.timeMs))
+    .filter(entry => Number.isFinite(entry.timeMs) && entry.timeMs >= MIN_VALID_EPOCH_MS)
   timedData.sort((a, b) => a.timeMs - b.timeMs)
 
   const firstItem = timedData[0]
@@ -254,10 +256,20 @@ export function fillMissingTimePoints<T extends { time?: string, updated_at?: st
       ? end - Math.ceil(totalSeconds / intervalSec) * interval
       : firstItem.timeMs // 可变长度模式
 
-  // 生成理想的时间点
+  // 生成理想的时间点（防御零值时间戳与极小间隔导致的死循环/OOM）
+  const safeStart = Number.isFinite(start) && start >= MIN_VALID_EPOCH_MS ? start : Math.max(MIN_VALID_EPOCH_MS, firstItem.timeMs)
+  const safeEnd = Number.isFinite(end) && end >= safeStart ? end : safeStart
+  if (!Number.isFinite(interval) || interval < 1)
+    return data
+  const MAX_GRID_SLOTS = 2000
+  const effectiveInterval = (safeEnd - safeStart) / interval > MAX_GRID_SLOTS
+    ? Math.ceil((safeEnd - safeStart) / MAX_GRID_SLOTS)
+    : interval
   const timePoints: number[] = []
-  for (let t = start; t <= end; t += interval) {
+  for (let t = safeStart; t <= safeEnd && timePoints.length <= MAX_GRID_SLOTS; t += effectiveInterval) {
     timePoints.push(t)
+    if (t + effectiveInterval <= t)
+      break
   }
 
   // 创建空值模板
@@ -269,7 +281,7 @@ export function fillMissingTimePoints<T extends { time?: string, updated_at?: st
   // 在容差大于间隔时会把同一采样重复复制到多个格子，制造虚假平台。
   const slots = new Map<number, { item: T, distance: number }>()
   for (const entry of timedData) {
-    const slotIndex = Math.round((entry.timeMs - start) / interval)
+    const slotIndex = Math.round((entry.timeMs - safeStart) / effectiveInterval)
     if (slotIndex < 0 || slotIndex >= timePoints.length)
       continue
 

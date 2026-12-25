@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { HTMLAttributes } from 'vue'
-import { computed, nextTick, onBeforeUnmount, ref, useSlots, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId, useSlots, watch } from 'vue'
 import { useMotionPreference } from '@/composables/useMotionPreference'
 import { cn } from '@/lib/utils'
 
@@ -36,6 +36,7 @@ const props = withDefaults(defineProps<Props>(), {
   disabled: false,
 })
 const slots = useSlots()
+const tooltipId = useId()
 const { motionReduced } = useMotionPreference()
 
 const rootRef = ref<HTMLElement | null>(null)
@@ -302,6 +303,7 @@ onBeforeUnmount(() => {
     ref="rootRef"
     data-slot="data-tooltip"
     :data-state="tooltipVisible ? 'open' : 'closed'"
+    :aria-describedby="tooltipVisible ? tooltipId : undefined"
     :class="cn('group/data-tooltip relative inline-block', props.class)"
     @pointerdown.capture="handlePointerDown"
     @pointerenter="openHoverTooltip"
@@ -315,11 +317,12 @@ onBeforeUnmount(() => {
       <Transition name="lnl-tooltip-fade" :css="!motionReduced" @after-leave="handleAfterLeave">
         <span
           v-if="tooltipVisible"
+          :id="tooltipId"
           ref="tooltipRef"
           role="tooltip"
           :data-placement="resolvedPlacement"
           :class="cn(
-            'lnl-tooltip-bubble pointer-events-none z-[var(--lnl-z-tooltip)] rounded border border-[color:var(--lnl-line)] bg-background/95 p-1 text-[10px] leading-none text-foreground shadow-lg backdrop-blur-md whitespace-normal break-words',
+            'lnl-tooltip-bubble pointer-events-none z-[var(--lnl-z-tooltip)] rounded-lg border border-[color:var(--lnl-line)] bg-background/95 px-2 py-1 text-[10px] leading-none text-foreground shadow-lg backdrop-blur-md whitespace-normal break-words',
             portal ? 'fixed' : 'absolute',
             portal && !portalReady && 'opacity-0',
             !portal && placementClass[placement],
@@ -352,24 +355,24 @@ onBeforeUnmount(() => {
   opacity: 0;
 }
 
-.lnl-tooltip-bubble.fixed.lnl-tooltip-fade-enter-from[data-placement='top'],
-.lnl-tooltip-bubble.fixed.lnl-tooltip-fade-leave-to[data-placement='top'] {
-  transform: translate3d(0, 4px, 0);
+.lnl-tooltip-bubble.lnl-tooltip-fade-enter-from[data-placement='top'],
+.lnl-tooltip-bubble.lnl-tooltip-fade-leave-to[data-placement='top'] {
+  transform: translate3d(0, 4px, 0) scale(0.97);
 }
 
-.lnl-tooltip-bubble.fixed.lnl-tooltip-fade-enter-from[data-placement='bottom'],
-.lnl-tooltip-bubble.fixed.lnl-tooltip-fade-leave-to[data-placement='bottom'] {
-  transform: translate3d(0, -4px, 0);
+.lnl-tooltip-bubble.lnl-tooltip-fade-enter-from[data-placement='bottom'],
+.lnl-tooltip-bubble.lnl-tooltip-fade-leave-to[data-placement='bottom'] {
+  transform: translate3d(0, -4px, 0) scale(0.97);
 }
 
-.lnl-tooltip-bubble.fixed.lnl-tooltip-fade-enter-from[data-placement='left'],
-.lnl-tooltip-bubble.fixed.lnl-tooltip-fade-leave-to[data-placement='left'] {
-  transform: translate3d(4px, 0, 0);
+.lnl-tooltip-bubble.lnl-tooltip-fade-enter-from[data-placement='left'],
+.lnl-tooltip-bubble.lnl-tooltip-fade-leave-to[data-placement='left'] {
+  transform: translate3d(4px, 0, 0) scale(0.97);
 }
 
-.lnl-tooltip-bubble.fixed.lnl-tooltip-fade-enter-from[data-placement='right'],
-.lnl-tooltip-bubble.fixed.lnl-tooltip-fade-leave-to[data-placement='right'] {
-  transform: translate3d(-4px, 0, 0);
+.lnl-tooltip-bubble.lnl-tooltip-fade-enter-from[data-placement='right'],
+.lnl-tooltip-bubble.lnl-tooltip-fade-leave-to[data-placement='right'] {
+  transform: translate3d(-4px, 0, 0) scale(0.97);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -377,5 +380,13 @@ onBeforeUnmount(() => {
   .lnl-tooltip-fade-leave-active {
     transition: none;
   }
+}
+</style>
+
+<style>
+html[data-ui-style='editorial'] .lnl-tooltip-bubble {
+  border-color: var(--ed-line-strong, var(--lnl-line));
+  background: var(--ed-surface-raised, var(--background));
+  color: var(--ed-ink, var(--foreground));
 }
 </style>

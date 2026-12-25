@@ -3,13 +3,15 @@ import type { NodeData } from '@/stores/nodes'
 import { Icon } from '@iconify/vue'
 import { useDocumentVisibility, useIntervalFn, useNow } from '@vueuse/core'
 import { computed, defineAsyncComponent, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Empty } from '@/components/ui/empty'
 import { Input } from '@/components/ui/input'
+import { useAnnouncer } from '@/composables/useAnnouncer'
 import { useAppearanceController } from '@/composables/useAppearanceController'
+import { CARD_SORT_OPTIONS, formatRegionFilterLabel, isEditableElement, isOverlayBlockingShortcuts, useFilteredNodes } from '@/composables/useFilteredNodes'
 import { useFinanceRates } from '@/composables/useFinanceRates'
 import { useMotionPreference } from '@/composables/useMotionPreference'
 import { useStaggeredReveal } from '@/composables/useStaggeredReveal'
@@ -18,8 +20,9 @@ import EditorialNodeList from '@/shells/editorial/EditorialNodeList.vue'
 import { useAppStore } from '@/stores/app'
 import { useNodesStore } from '@/stores/nodes'
 import * as financeHelper from '@/utils/financeHelper'
-import { isNodeInGroup, parseNodeGroups } from '@/utils/groupHelper'
-import { formatBytesPerSecondWithConfig, formatBytesWithConfig, isNodeMatchSearch } from '@/utils/helper'
+import { parseNodeGroups } from '@/utils/groupHelper'
+import { formatBytesPerSecondWithConfig, formatBytesWithConfig } from '@/utils/helper'
+import { getInitManager } from '@/utils/init'
 import { isMobileLike, MOBILE_NO_MOVE_CLASS } from '@/utils/mobilePerf'
 
 const NodeEarthMaps = defineAsyncComponent(() => import('@/components/NodeEarthMaps.vue'))
@@ -28,6 +31,8 @@ const PingChart = defineAsyncComponent(() => import('@/components/PingChart.vue'
 const appStore = useAppStore()
 const nodesStore = useNodesStore()
 const router = useRouter()
+const route = useRoute()
+const { announce } = useAnnouncer()
 const { motionReduced } = useMotionPreference()
 const { closeAppearancePanel, shellMorphActive } = useAppearanceController()
 const { rates: exchangeRates, ensureFinanceRates } = useFinanceRates()
@@ -49,8 +54,15 @@ const edFinanceOpen = ref(false)
 const edExcludeFree = ref(financeHelper.shouldExcludeFreeNodes())
 const edFinanceCurrencies = financeHelper.DISPLAY_FINANCE_CURRENCIES
 const edFinanceRef = ref<HTMLElement | null>(null)
+const edFinanceStandaloneRef = ref<HTMLElement | null>(null)
+const edFinanceTriggerRef = ref<HTMLButtonElement | null>(null)
+const edFinanceStandaloneTriggerRef = ref<HTMLButtonElement | null>(null)
 const pendingViewMode = ref(appStore.nodeViewMode)
 const isViewSwapping = ref(false)
+const isRetryingConnection = ref(false)
+let viewSwapResetTimer: number | null = null
+let announceDebounceTimer: number | null = null
+let syncingFromUrl = false
 const searchReorderMotionActive = ref(false)
 const showNodeLoadingState = ref(false)
 const selectedPingNodeUuid = ref<string | null>(null)
@@ -101,15 +113,17 @@ function scheduleNodeLoadingState() {
   }, 260)
 }
 
-const groupNodeList = computed(() => {
-  const list = appStore.nodeSelectedGroup === 'all'
-    ? [...nodesStore.nodes]
-    : nodesStore.nodes.filter(node => isNodeInGroup(node.group, appStore.nodeSelectedGroup))
-  return list.sort((a, b) => (a.weight ?? 0) - (b.weight ?? 0))
-})
+const {
+  groupNodes: groupNodeList,
+  filteredNodes: nodeList,
+  hasAnyActiveFilter,
+  setCardSortKey,
+  toggleSortOrder,
+} = useFilteredNodes(debouncedSearchText)
 
 const hasHiddenNodes = computed(() => appStore.isLoggedIn && nodesStore.nodes.some(node => node.hidden))
 const offlineGroupCount = computed(() => groupNodeList.value.filter(node => !node.online).length)
+const offlineTotalCount = computed(() => nodesStore.nodes.filter(node => !node.online && (appStore.isLoggedIn || !node.hidden)).length)
 const showFilterBar = computed(() =>
   offlineGroupCount.value > 0
   || hasHiddenNodes.value
@@ -118,24 +132,29 @@ const showFilterBar = computed(() =>
   || Boolean(appStore.nodeTagFilter)
   || (appStore.nodeViewMode === 'card' && groupNodeList.value.length > 1),
 )
-const hasActiveSubFilters = computed(() =>
-  appStore.nodeStatusFilter !== 'all'
-  || Boolean(appStore.nodeRegionFilter)
-  || Boolean(appStore.nodeTagFilter)
-  || (appStore.isLoggedIn && !appStore.nodeShowHidden),
-)
-const cardSortOptions = [
-  { key: '', label: '默认权重' },
-  { key: 'name', label: '名称' },
-  { key: 'cpu', label: 'CPU' },
-  { key: 'mem', label: '内存' },
-  { key: 'rate', label: '速率' },
-  { key: 'status', label: '状态' },
-]
+const formattedRegionFilter = computed(() => formatRegionFilterLabel(appStore.nodeRegionFilter))
 
-function getEdMemPct(node: NodeData): number {
-  return (node.mem_total ?? 0) > 0 ? Math.min(100, Math.max(0, ((node.ram ?? 0) / (node.mem_total ?? 1)) * 100)) : 0
-}
+const emptyFilterDescription = computed(() => {
+  const reasons: string[] = []
+  const query = debouncedSearchText.value.trim()
+  if (query)
+    reasons.push(`关键词“${query}”`)
+  if (appStore.nodeSelectedGroup !== 'all')
+    reasons.push(`分组“${appStore.nodeSelectedGroup}”`)
+  if (appStore.nodeStatusFilter === 'online')
+    reasons.push('仅在线')
+  else if (appStore.nodeStatusFilter === 'offline')
+    reasons.push('仅离线')
+  if (appStore.nodeRegionFilter.trim())
+    reasons.push(`地区“${formattedRegionFilter.value}”`)
+  if (appStore.nodeTagFilter.trim())
+    reasons.push(`标签“${appStore.nodeTagFilter}”`)
+  if (appStore.isLoggedIn && !appStore.nodeShowHidden)
+    reasons.push('已过滤隐藏节点')
+  if (reasons.length === 0)
+    return '暂无匹配节点'
+  return `在当前筛选（${reasons.join(' · ')}）下未找到匹配节点`
+})
 
 function setEdFinanceCurrency(currency: financeHelper.CurrencyCode) {
   financeBaseCurrency.value = currency
@@ -157,39 +176,125 @@ const edExchangeRateRows = computed(() => edFinanceCurrencies.map((currency) => 
   }
 }))
 
-const nodeList = computed(() => {
-  let list = groupNodeList.value
-  if (appStore.isLoggedIn && !appStore.nodeShowHidden)
-    list = list.filter(node => !node.hidden)
-  if (appStore.nodeStatusFilter === 'online')
-    list = list.filter(node => node.online)
-  else if (appStore.nodeStatusFilter === 'offline')
-    list = list.filter(node => !node.online)
-  if (appStore.nodeRegionFilter)
-    list = list.filter(node => (node.region || '').trim().toUpperCase().includes(appStore.nodeRegionFilter.toUpperCase()))
-  if (appStore.nodeTagFilter) {
-    const targetTag = appStore.nodeTagFilter.toLowerCase()
-    list = list.filter(node => (node.tags || '').toLowerCase().includes(targetTag))
+function applyQueryFiltersFromRoute() {
+  if (route.name !== 'home')
+    return
+  syncingFromUrl = true
+  const q = route.query
+  const str = (val: unknown) => typeof val === 'string' ? val : ''
+  const group = str(q.group).trim()
+  if (group)
+    appStore.nodeSelectedGroup = group
+  const status = str(q.status).trim()
+  if (status === 'online' || status === 'offline' || status === 'all')
+    appStore.nodeStatusFilter = status
+  const region = str(q.region).trim()
+  if (region)
+    appStore.nodeRegionFilter = region
+  const tag = str(q.tag).trim()
+  if (tag)
+    appStore.nodeTagFilter = tag
+  const search = str(q.q)
+  if (search) {
+    searchText.value = search
+    debouncedSearchText.value = search
+    searchOpen.value = true
   }
-  const keyword = debouncedSearchText.value.trim()
-  if (keyword)
-    list = list.filter(node => isNodeMatchSearch(node, keyword))
-  const sortKey = appStore.nodeSortKey
-  if (sortKey && appStore.nodeViewMode === 'card') {
-    const dir = appStore.nodeSortOrder === 'desc' ? -1 : 1
-    list = [...list].sort((a, b) => {
-      switch (sortKey) {
-        case 'name': return dir * a.name.localeCompare(b.name, 'zh-CN', { numeric: true })
-        case 'status': return dir * (((a.online ? 1 : 0) - (b.online ? 1 : 0)) || ((a.uptime ?? 0) - (b.uptime ?? 0)))
-        case 'cpu': return dir * ((a.cpu ?? 0) - (b.cpu ?? 0))
-        case 'mem': return dir * (getEdMemPct(a) - getEdMemPct(b))
-        case 'rate': return dir * (((a.net_out ?? 0) + (a.net_in ?? 0)) - ((b.net_out ?? 0) + (b.net_in ?? 0)))
-        default: return 0
-      }
-    })
+  const sort = str(q.sort).trim()
+  if (sort && CARD_SORT_OPTIONS.some(opt => opt.value === sort)) {
+    appStore.nodeSortKey = sort
+    const order = str(q.order).trim()
+    appStore.nodeSortOrder = order === 'desc' ? 'desc' : order === 'asc' ? 'asc' : (sort === 'name' ? 'asc' : 'desc')
   }
-  return list
-})
+  void nextTick(() => {
+    syncingFromUrl = false
+  })
+}
+
+function syncFiltersToUrl() {
+  if (!editorialActive.value || !appStore.isEditorial || syncingFromUrl || route.name !== 'home')
+    return
+  const nextQuery: Record<string, string> = {}
+  if (appStore.nodeSelectedGroup !== 'all')
+    nextQuery.group = appStore.nodeSelectedGroup
+  if (appStore.nodeStatusFilter !== 'all')
+    nextQuery.status = appStore.nodeStatusFilter
+  if (appStore.nodeRegionFilter.trim())
+    nextQuery.region = appStore.nodeRegionFilter.trim()
+  if (appStore.nodeTagFilter.trim())
+    nextQuery.tag = appStore.nodeTagFilter.trim()
+  if (debouncedSearchText.value.trim())
+    nextQuery.q = debouncedSearchText.value.trim()
+  if (appStore.nodeSortKey) {
+    nextQuery.sort = appStore.nodeSortKey
+    nextQuery.order = appStore.nodeSortOrder
+  }
+  const currentKeys = Object.keys(route.query).sort()
+  const nextKeys = Object.keys(nextQuery).sort()
+  const same = currentKeys.length === nextKeys.length
+    && nextKeys.every(key => String(route.query[key] ?? '') === nextQuery[key])
+  if (!same)
+    void router.replace({ name: 'home', query: nextQuery })
+}
+
+watch(
+  [
+    () => appStore.nodeSelectedGroup,
+    () => appStore.nodeStatusFilter,
+    () => appStore.nodeRegionFilter,
+    () => appStore.nodeTagFilter,
+    debouncedSearchText,
+    () => appStore.nodeSortKey,
+    () => appStore.nodeSortOrder,
+  ],
+  () => {
+    syncFiltersToUrl()
+    if (announceDebounceTimer !== null)
+      window.clearTimeout(announceDebounceTimer)
+    announceDebounceTimer = window.setTimeout(() => {
+      announceDebounceTimer = null
+      if (editorialActive.value && appStore.isEditorial && hasAnyActiveFilter.value)
+        announce(`已筛选出 ${nodeList.value.length} 个节点，共 ${groupNodeList.value.length} 个`)
+    }, 260)
+  },
+)
+
+function handleOnlineCellClick() {
+  if (offlineTotalCount.value <= 0 && appStore.nodeStatusFilter !== 'offline')
+    return
+  appStore.nodeStatusFilter = appStore.nodeStatusFilter === 'offline' ? 'all' : 'offline'
+  announce(appStore.nodeStatusFilter === 'offline' ? '已筛选离线节点' : '已恢复显示全部节点')
+}
+
+async function handleRetryConnection() {
+  if (isRetryingConnection.value)
+    return
+  const manager = getInitManager()
+  if (!manager)
+    return
+  isRetryingConnection.value = true
+  try {
+    await manager.reconnectWebSocket()
+    announce('已尝试重新连接并刷新节点状态')
+  }
+  finally {
+    isRetryingConnection.value = false
+  }
+}
+
+async function clearRegionFilter() {
+  appStore.nodeRegionFilter = ''
+  announce('已清除地区筛选')
+  await nextTick()
+  document.querySelector<HTMLElement>('.ed-filter-bar button, #node-search')?.focus({ preventScroll: true })
+}
+
+async function clearTagFilter() {
+  appStore.nodeTagFilter = ''
+  announce('已清除标签筛选')
+  await nextTick()
+  document.querySelector<HTMLElement>('.ed-filter-bar button, #node-search')?.focus({ preventScroll: true })
+}
 
 const { revealActive: cardRevealActive, cancelReveal: cancelCardReveal } = useStaggeredReveal({
   itemCount: () => nodeList.value.length,
@@ -203,18 +308,18 @@ const { revealActive: cardRevealActive, cancelReveal: cancelCardReveal } = useSt
   durationMs: 520,
 })
 
+function handleToggleSortOrder() {
+  cancelCardReveal()
+  beginSearchReorderMotion()
+  toggleSortOrder()
+  finishSearchReorderMotionLater()
+}
+
 function handleCardSortChange(event: Event) {
   const value = (event.target as HTMLSelectElement).value
   cancelCardReveal()
   beginSearchReorderMotion()
-  if (!value) {
-    appStore.nodeSortKey = null
-    appStore.nodeSortOrder = 'asc'
-  }
-  else {
-    appStore.nodeSortKey = value
-    appStore.nodeSortOrder = value === 'name' ? 'asc' : 'desc'
-  }
+  setCardSortKey(value)
   finishSearchReorderMotionLater()
 }
 
@@ -223,8 +328,10 @@ function resetAllFilters() {
   beginSearchReorderMotion()
   appStore.resetNodeFilters()
   appStore.nodeShowHidden = true
+  appStore.nodeSelectedGroup = 'all'
   debouncedSearchText.value = ''
   finishSearchReorderMotionLater()
+  announce('已重置全部筛选条件')
 }
 
 function beginSearchReorderMotion() {
@@ -251,6 +358,10 @@ watch(() => appStore.nodeViewMode, (mode) => {
 function setNodeViewMode(mode: 'card' | 'list') {
   window.cancelAnimationFrame(viewModeFeedbackFrame)
   viewModeFeedbackFrame = 0
+  if (viewSwapResetTimer !== null) {
+    window.clearTimeout(viewSwapResetTimer)
+    viewSwapResetTimer = null
+  }
   if (!editorialActive.value || (appStore.nodeViewMode === mode && pendingViewMode.value === mode))
     return
   pendingViewMode.value = mode
@@ -263,6 +374,10 @@ function setNodeViewMode(mode: 'card' | 'list') {
     viewModeFeedbackFrame = 0
     isViewSwapping.value = true
     appStore.nodeViewMode = mode
+    viewSwapResetTimer = window.setTimeout(() => {
+      viewSwapResetTimer = null
+      isViewSwapping.value = false
+    }, 360)
   })
 }
 
@@ -574,27 +689,12 @@ function clearSearch() {
   })
 }
 
-function resetEmptyFilter() {
-  if (debouncedSearchText.value.trim() || searchText.value.trim()) {
-    beginSearchReorderMotion()
-    searchText.value = ''
-    debouncedSearchText.value = ''
-    finishSearchReorderMotionLater()
-    return
-  }
-  if (appStore.nodeSelectedGroup !== 'all')
-    selectGroup('all')
-}
-
 function handleGlobalKeydown(event: KeyboardEvent) {
   if (!editorialActive.value || !appStore.isEditorial || appStore.introActive || pingDialogOpen.value)
     return
   if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey)
     return
-  const target = event.target instanceof HTMLElement ? event.target : null
-  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable))
-    return
-  if (document.querySelector('.lnl-ping-dialog[data-state="open"], #lnl-appearance-panel, .lnl-finance-popover.is-open, [role="menu"][data-state="open"]'))
+  if (isEditableElement(event.target) || isOverlayBlockingShortcuts())
     return
   event.preventDefault()
   if (searchOpen.value) {
@@ -608,19 +708,34 @@ function handleEdFinancePointerDown(event: PointerEvent) {
   if (!edFinanceOpen.value)
     return
   const target = event.target as Node | null
-  if (target && edFinanceRef.value && !edFinanceRef.value.contains(target))
+  const insideHero = Boolean(target && edFinanceRef.value && edFinanceRef.value.contains(target))
+  const insideStandalone = Boolean(target && edFinanceStandaloneRef.value && edFinanceStandaloneRef.value.contains(target))
+  if (!insideHero && !insideStandalone)
     edFinanceOpen.value = false
+}
+
+function closeEdFinancePopover(returnFocus = false) {
+  edFinanceOpen.value = false
+  if (returnFocus) {
+    void nextTick(() => {
+      const trigger = appStore.homeHeroLayout === 'hidden'
+        ? edFinanceStandaloneTriggerRef.value
+        : edFinanceTriggerRef.value
+      trigger?.focus({ preventScroll: true })
+    })
+  }
 }
 
 function handleEdFinanceEscape(event: KeyboardEvent) {
   if (event.key === 'Escape' && edFinanceOpen.value) {
     event.preventDefault()
     event.stopImmediatePropagation()
-    edFinanceOpen.value = false
+    closeEdFinancePopover(true)
   }
 }
 
 onMounted(() => {
+  applyQueryFiltersFromRoute()
   financeBaseCurrency.value = financeHelper.getStoredFinanceCurrency(appStore.nodeCardCurrency)
   window.addEventListener('keydown', handleGlobalKeydown)
   window.addEventListener('keydown', handleEdFinanceEscape)
@@ -666,7 +781,22 @@ async function toggleSearch() {
 }
 
 async function handleSearchKeydown(event: KeyboardEvent) {
-  if (event.key !== 'Escape' || event.defaultPrevented)
+  if (event.defaultPrevented)
+    return
+  if (event.key === 'Enter' && nodeList.value.length > 0 && !event.isComposing) {
+    event.preventDefault()
+    const firstNode = nodeList.value[0]
+    if (firstNode)
+      handleNodeClick(firstNode)
+    return
+  }
+  if (event.key === 'ArrowDown' && nodeList.value.length > 0) {
+    event.preventDefault()
+    const first = document.querySelector<HTMLElement>('.ed-node-card-item a, .ed-node-card-item [role="button"], .ed-list a, .ed-list [role="button"], .ed-list tr[tabindex]')
+    first?.focus({ preventScroll: false })
+    return
+  }
+  if (event.key !== 'Escape')
     return
   event.preventDefault()
   event.stopPropagation()
@@ -735,6 +865,14 @@ onDeactivated(() => {
 onBeforeUnmount(() => {
   editorialActive.value = false
   interactionRun += 1
+  if (viewSwapResetTimer !== null) {
+    window.clearTimeout(viewSwapResetTimer)
+    viewSwapResetTimer = null
+  }
+  if (announceDebounceTimer !== null) {
+    window.clearTimeout(announceDebounceTimer)
+    announceDebounceTimer = null
+  }
   window.removeEventListener('keydown', handleGlobalKeydown)
   window.removeEventListener('keydown', handleEdFinanceEscape)
   document.removeEventListener('pointerdown', handleEdFinancePointerDown, true)
@@ -781,7 +919,17 @@ onBeforeUnmount(() => {
           </div>
           <div>
             <dt>TRANSPORT</dt>
-            <dd>{{ (nodesStore.activeTransport || appStore.rpcTransportMode).toUpperCase() }}</dd>
+            <dd>
+              <button
+                type="button"
+                class="ed-fact-action"
+                :disabled="isRetryingConnection"
+                title="点击刷新并尝试重连"
+                @click="handleRetryConnection"
+              >
+                {{ (nodesStore.activeTransport || appStore.rpcTransportMode).toUpperCase() }}
+              </button>
+            </dd>
           </div>
         </dl>
 
@@ -789,8 +937,21 @@ onBeforeUnmount(() => {
         <section v-if="appStore.earthViewMode !== 'hide'" class="ed-telemetry-strip" data-vt="summary-strip" aria-label="集群实时指标总览">
           <div class="ed-telemetry-cell">
             <span>在线状态</span>
-            <strong class="ed-serif">{{ onlineNodeCount }} / {{ totalNodeCount }}</strong>
-            <small>{{ onlineNodeCount === totalNodeCount ? '全线正常' : `${totalNodeCount - onlineNodeCount} 台离线` }}</small>
+            <button
+              v-if="offlineTotalCount > 0 || appStore.nodeStatusFilter === 'offline'"
+              type="button"
+              class="ed-online-trigger"
+              :class="{ 'is-active': appStore.nodeStatusFilter === 'offline' }"
+              :aria-pressed="appStore.nodeStatusFilter === 'offline'"
+              @click="handleOnlineCellClick"
+            >
+              <strong class="ed-serif">{{ onlineNodeCount }} / {{ totalNodeCount }}</strong>
+              <small>{{ appStore.nodeStatusFilter === 'offline' ? '正在筛选离线 · 点击恢复' : `${offlineTotalCount} 台离线 · 点击筛选` }}</small>
+            </button>
+            <template v-else>
+              <strong class="ed-serif">{{ onlineNodeCount }} / {{ totalNodeCount }}</strong>
+              <small>{{ onlineNodeCount === totalNodeCount ? '全线正常' : `${totalNodeCount - onlineNodeCount} 台离线` }}</small>
+            </template>
           </div>
           <div class="ed-telemetry-cell">
             <span>实时内存</span>
@@ -814,23 +975,33 @@ onBeforeUnmount(() => {
           </div>
           <div ref="edFinanceRef" class="ed-telemetry-cell ed-finance-trigger-cell">
             <button
+              ref="edFinanceTriggerRef"
               type="button"
               class="ed-finance-trigger"
               :aria-expanded="edFinanceOpen"
+              aria-controls="ed-finance-popover"
               aria-label="切换币种并查看汇率详情"
               @click="edFinanceOpen = !edFinanceOpen"
             >
-              <span>账单概算 · {{ financeBaseCurrency }} ▾</span>
+              <span class="ed-finance-trigger-label">
+                账单概算 · {{ financeBaseCurrency }}
+                <Icon icon="tabler:chevron-down" :width="12" :height="12" class="ed-finance-chevron" :class="{ 'is-open': edFinanceOpen }" aria-hidden="true" />
+              </span>
               <strong>{{ telemetrySummary.monthlyText }}</strong>
               <small>{{ telemetrySummary.totalSub }}</small>
             </button>
             <Transition name="ed-fade-swap" :css="!motionReduced">
-              <div v-if="edFinanceOpen" class="ed-finance-popover" role="dialog" aria-label="财务汇率与过滤">
+              <div v-if="edFinanceOpen" id="ed-finance-popover" class="ed-finance-popover" role="dialog" aria-label="财务汇率与过滤">
                 <div class="ed-finance-pop-head">
                   <span>汇率基准</span>
-                  <button type="button" class="ed-finance-free-btn" :class="{ 'is-active': edExcludeFree }" @click="toggleEdExcludeFree">
-                    {{ edExcludeFree ? '已排免费' : '含免费节点' }}
-                  </button>
+                  <div class="flex items-center gap-1.5">
+                    <button type="button" class="ed-finance-free-btn" :class="{ 'is-active': edExcludeFree }" :aria-pressed="edExcludeFree" @click="toggleEdExcludeFree">
+                      {{ edExcludeFree ? '已排免费' : '含免费节点' }}
+                    </button>
+                    <button type="button" class="ed-finance-close-btn" aria-label="关闭汇率面板" @click="closeEdFinancePopover(true)">
+                      <Icon icon="lucide:x" :width="13" :height="13" aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
                 <div class="ed-finance-currencies">
                   <button
@@ -839,6 +1010,7 @@ onBeforeUnmount(() => {
                     type="button"
                     class="ed-finance-curr-btn"
                     :class="{ 'is-active': curr === financeBaseCurrency }"
+                    :aria-pressed="curr === financeBaseCurrency"
                     @click="setEdFinanceCurrency(curr)"
                   >
                     {{ curr }}
@@ -903,21 +1075,73 @@ onBeforeUnmount(() => {
         <strong>{{ telemetrySummary.speedText }}</strong>
         <small>全网当前速率</small>
       </div>
-      <div class="ed-telemetry-cell">
-        <span>账单概算</span>
-        <strong>{{ telemetrySummary.monthlyText }}</strong>
-        <small>{{ telemetrySummary.totalSub }}</small>
+      <div ref="edFinanceStandaloneRef" class="ed-telemetry-cell ed-finance-trigger-cell">
+        <button
+          ref="edFinanceStandaloneTriggerRef"
+          type="button"
+          class="ed-finance-trigger"
+          :aria-expanded="edFinanceOpen"
+          aria-controls="ed-finance-popover"
+          aria-label="切换币种并查看汇率详情"
+          @click="edFinanceOpen = !edFinanceOpen"
+        >
+          <span class="ed-finance-trigger-label">
+            账单概算 · {{ financeBaseCurrency }}
+            <Icon icon="tabler:chevron-down" :width="12" :height="12" class="ed-finance-chevron" :class="{ 'is-open': edFinanceOpen }" aria-hidden="true" />
+          </span>
+          <strong>{{ telemetrySummary.monthlyText }}</strong>
+          <small>{{ telemetrySummary.totalSub }}</small>
+        </button>
+        <Transition name="ed-fade-swap" :css="!motionReduced">
+          <div v-if="edFinanceOpen" id="ed-finance-popover" class="ed-finance-popover is-standalone" role="dialog" aria-label="财务汇率与过滤">
+            <div class="ed-finance-pop-head">
+              <span>汇率基准</span>
+              <div class="flex items-center gap-1.5">
+                <button type="button" class="ed-finance-free-btn" :class="{ 'is-active': edExcludeFree }" :aria-pressed="edExcludeFree" @click="toggleEdExcludeFree">
+                  {{ edExcludeFree ? '已排免费' : '含免费节点' }}
+                </button>
+                <button type="button" class="ed-finance-close-btn" aria-label="关闭汇率面板" @click="closeEdFinancePopover(true)">
+                  <Icon icon="lucide:x" :width="13" :height="13" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+            <div class="ed-finance-currencies">
+              <button
+                v-for="curr in edFinanceCurrencies"
+                :key="curr"
+                type="button"
+                class="ed-finance-curr-btn"
+                :class="{ 'is-active': curr === financeBaseCurrency }"
+                :aria-pressed="curr === financeBaseCurrency"
+                @click="setEdFinanceCurrency(curr)"
+              >
+                {{ curr }}
+              </button>
+            </div>
+            <div class="ed-finance-rates">
+              <div v-for="row in edExchangeRateRows" :key="row.currency">
+                <span>{{ row.currency }}</span><b>{{ row.symbol }}{{ row.rate }}</b>
+              </div>
+            </div>
+          </div>
+        </Transition>
       </div>
     </section>
 
     <!-- Editorial Announcement / Expiry Callout Bands (independent so one never swallows another) -->
     <section v-if="appStore.connectionError" class="ed-ink-band is-error" role="alert">
-      <div class="ed-ink-item">
-        <span class="ed-ink-badge is-error">RPC ERROR</span>
-        <div>
-          <strong>与服务器通信异常</strong>
-          <p>请检查网络环境或稍后刷新页面重试。</p>
+      <div class="ed-ink-item justify-between">
+        <div class="flex flex-wrap items-baseline gap-x-3.5 gap-y-1.5">
+          <span class="ed-ink-badge is-error">RPC ERROR</span>
+          <div>
+            <strong>与服务器通信异常</strong>
+            <p>请检查网络环境或点击右侧按钮重试。</p>
+          </div>
         </div>
+        <button type="button" class="ed-ink-retry-btn" :disabled="isRetryingConnection" @click="handleRetryConnection">
+          <Icon icon="tabler:refresh" :width="13" :height="13" :class="isRetryingConnection ? 'animate-spin' : ''" aria-hidden="true" />
+          {{ isRetryingConnection ? '重连中…' : '立即重试' }}
+        </button>
       </div>
     </section>
 
@@ -934,14 +1158,23 @@ onBeforeUnmount(() => {
     </section>
 
     <section v-if="currentExpiringNode" class="ed-ink-band">
-      <div class="ed-ink-item">
-        <span class="ed-ink-badge">EXPIRING ≤ 3D</span>
-        <Transition :name="motionReduced ? undefined : 'ed-fade-swap'" :mode="motionReduced ? undefined : 'out-in'">
-          <div :key="currentExpiringNode.node.uuid">
-            <strong>{{ currentExpiringNode.node.name }} · {{ currentExpiringRemaining }}</strong>
-            <p>{{ currentExpiringNode.node.auto_renewal ? '已开启自动续费，仍建议核对扣款方式与账本状态。' : '请及时确认续费与流量账本状态，避免服务中断。' }}</p>
-          </div>
-        </Transition>
+      <div class="ed-ink-item justify-between">
+        <div class="flex flex-wrap items-baseline gap-x-3.5 gap-y-1.5">
+          <span class="ed-ink-badge">EXPIRING ≤ 3D</span>
+          <Transition :name="motionReduced ? undefined : 'ed-fade-swap'" :mode="motionReduced ? undefined : 'out-in'">
+            <div :key="currentExpiringNode.node.uuid">
+              <strong>{{ currentExpiringNode.node.name }} · {{ currentExpiringRemaining }}</strong>
+              <p>{{ currentExpiringNode.node.auto_renewal ? '已开启自动续费，仍建议核对扣款方式与账本状态。' : '请及时确认续费与流量账本状态，避免服务中断。' }}</p>
+            </div>
+          </Transition>
+        </div>
+        <RouterLink
+          :to="{ name: 'instance-detail', params: { id: currentExpiringNode.node.uuid } }"
+          class="ed-ink-detail-link"
+        >
+          <span>查看节点</span>
+          <Icon icon="tabler:arrow-right" :width="13" :height="13" aria-hidden="true" />
+        </RouterLink>
       </div>
     </section>
 
@@ -1014,36 +1247,85 @@ onBeforeUnmount(() => {
 
       <div v-if="showFilterBar" class="ed-filter-bar">
         <div v-if="offlineGroupCount > 0 || appStore.nodeStatusFilter !== 'all'" class="ed-filter-pills" role="group" aria-label="在线状态筛选">
-          <button type="button" class="ed-filter-pill" :class="{ 'is-active': appStore.nodeStatusFilter === 'all' }" @click="appStore.nodeStatusFilter = 'all'">
+          <button
+            type="button"
+            class="ed-filter-pill"
+            :class="{ 'is-active': appStore.nodeStatusFilter === 'all' }"
+            :aria-pressed="appStore.nodeStatusFilter === 'all'"
+            @click="appStore.nodeStatusFilter = 'all'"
+          >
             全部
           </button>
-          <button type="button" class="ed-filter-pill" :class="{ 'is-active': appStore.nodeStatusFilter === 'online' }" @click="appStore.nodeStatusFilter = 'online'">
+          <button
+            type="button"
+            class="ed-filter-pill"
+            :class="{ 'is-active': appStore.nodeStatusFilter === 'online' }"
+            :aria-pressed="appStore.nodeStatusFilter === 'online'"
+            @click="appStore.nodeStatusFilter = 'online'"
+          >
             在线
           </button>
-          <button type="button" class="ed-filter-pill" :class="{ 'is-active': appStore.nodeStatusFilter === 'offline' }" @click="appStore.nodeStatusFilter = 'offline'">
+          <button
+            type="button"
+            class="ed-filter-pill"
+            :class="{ 'is-active': appStore.nodeStatusFilter === 'offline' }"
+            :aria-pressed="appStore.nodeStatusFilter === 'offline'"
+            @click="appStore.nodeStatusFilter = 'offline'"
+          >
             离线 ({{ offlineGroupCount }})
           </button>
         </div>
-        <button v-if="appStore.nodeRegionFilter" type="button" class="ed-filter-chip" @click="appStore.nodeRegionFilter = ''">
-          地区：{{ appStore.nodeRegionFilter }} <span aria-hidden="true">×</span>
+        <button
+          v-if="appStore.nodeRegionFilter"
+          type="button"
+          class="ed-filter-chip"
+          :aria-label="`移除地区筛选：${formattedRegionFilter}`"
+          @click="clearRegionFilter"
+        >
+          地区：{{ formattedRegionFilter }} <Icon icon="lucide:x" :width="11" :height="11" aria-hidden="true" />
         </button>
-        <button v-if="appStore.nodeTagFilter" type="button" class="ed-filter-chip" @click="appStore.nodeTagFilter = ''">
-          标签：{{ appStore.nodeTagFilter }} <span aria-hidden="true">×</span>
+        <button
+          v-if="appStore.nodeTagFilter"
+          type="button"
+          class="ed-filter-chip"
+          :aria-label="`移除标签筛选：${appStore.nodeTagFilter}`"
+          @click="clearTagFilter"
+        >
+          标签：{{ appStore.nodeTagFilter }} <Icon icon="lucide:x" :width="11" :height="11" aria-hidden="true" />
         </button>
-        <button v-if="hasHiddenNodes" type="button" class="ed-filter-pill" :class="{ 'is-active': appStore.nodeShowHidden }" @click="appStore.nodeShowHidden = !appStore.nodeShowHidden">
+        <button
+          v-if="hasHiddenNodes"
+          type="button"
+          class="ed-filter-pill"
+          :class="{ 'is-active': appStore.nodeShowHidden }"
+          :aria-pressed="appStore.nodeShowHidden"
+          @click="appStore.nodeShowHidden = !appStore.nodeShowHidden"
+        >
           {{ appStore.nodeShowHidden ? '显示隐藏节点' : '已过滤隐藏节点' }}
         </button>
-        <button v-if="hasActiveSubFilters" type="button" class="ed-filter-reset" @click="resetAllFilters">
-          清除筛选
+        <button v-if="hasAnyActiveFilter" type="button" class="ed-filter-reset" @click="resetAllFilters">
+          重置全部筛选
         </button>
-        <label v-if="appStore.nodeViewMode === 'card' && groupNodeList.length > 1" class="ed-card-sort ml-auto">
-          <span class="sr-only">卡片排序</span>
-          <select :value="appStore.nodeSortKey || ''" aria-label="卡片排序" @change="handleCardSortChange">
-            <option v-for="opt in cardSortOptions" :key="opt.key || 'default'" :value="opt.key">{{ opt.label }}</option>
-          </select>
-        </label>
+        <div v-if="appStore.nodeViewMode === 'card' && groupNodeList.length > 1" class="ed-card-sort-group ml-auto">
+          <label class="ed-card-sort">
+            <span class="sr-only">卡片排序</span>
+            <select :value="appStore.nodeSortKey || ''" aria-label="卡片排序" @change="handleCardSortChange">
+              <option v-for="opt in CARD_SORT_OPTIONS" :key="opt.value || 'default'" :value="opt.value">{{ opt.label }}</option>
+            </select>
+          </label>
+          <button
+            v-if="appStore.nodeSortKey"
+            type="button"
+            class="ed-card-sort-dir"
+            :aria-label="appStore.nodeSortOrder === 'asc' ? '当前升序，点击切换为降序' : '当前降序，点击切换为升序'"
+            :title="appStore.nodeSortOrder === 'asc' ? '升序' : '降序'"
+            @click="handleToggleSortOrder"
+          >
+            <Icon :icon="appStore.nodeSortOrder === 'asc' ? 'tabler:arrow-up' : 'tabler:arrow-down'" :width="13" :height="13" aria-hidden="true" />
+          </button>
+        </div>
       </div>
-      <div class="ed-search-drawer" :class="{ 'is-open': searchOpen }">
+      <div class="ed-search-drawer" :class="{ 'is-open': searchOpen }" :inert="!searchOpen">
         <div class="ed-search-drawer-inner">
           <div class="ed-search-bar" @keydown="handleSearchKeydown">
             <span class="ed-search-icon" aria-hidden="true">
@@ -1052,7 +1334,9 @@ onBeforeUnmount(() => {
             <Input
               id="node-search"
               v-model="searchText"
+              type="search"
               name="node-search"
+              aria-label="搜索节点"
               placeholder="搜索节点名称、地区或操作系统..."
               :tabindex="searchOpen ? 0 : -1"
               :aria-hidden="!searchOpen"
@@ -1073,7 +1357,7 @@ onBeforeUnmount(() => {
               </Transition>
               <span
                 class="ed-search-count"
-                :class="{ 'is-filtered': Boolean(debouncedSearchText.trim()) }"
+                :class="{ 'is-filtered': hasAnyActiveFilter }"
               >{{ nodeList.length }} / {{ groupNodeList.length }}</span>
               <kbd class="ed-search-kbd hidden sm:inline-flex" aria-hidden="true">ESC</kbd>
             </div>
@@ -1122,27 +1406,32 @@ onBeforeUnmount(() => {
           key="list"
           :nodes="nodeList"
           :transition-key="appStore.nodeSelectedGroup"
+          :suppress-appear="isViewSwapping"
           @click="handleNodeClick"
           @ping-click="handlePingClick"
         />
       </Transition>
 
       <div v-else-if="!nodesStore.initialized" class="ed-loading-state" role="status" aria-busy="true">
-        <span v-if="showNodeLoadingState">正在同步节点实时遥测数据...</span>
+        <div v-if="showNodeLoadingState" class="ed-loading-pill">
+          <Icon icon="tabler:loader-2" :width="16" :height="16" aria-hidden="true" />
+          <span>
+            <strong>正在同步节点</strong>
+            <small>读取 Komari 实时状态</small>
+          </span>
+        </div>
       </div>
 
       <div v-else class="py-12 flex flex-col items-center gap-3">
-        <Empty
-          :description="debouncedSearchText.trim() ? `未找到与“${debouncedSearchText.trim()}”匹配的节点` : appStore.nodeSelectedGroup !== 'all' ? '当前分组暂无节点' : '暂无匹配节点'"
-        />
+        <Empty :description="emptyFilterDescription" />
         <Button
-          v-if="debouncedSearchText.trim() || (appStore.nodeSelectedGroup !== 'all' && nodesStore.nodes.length > 0)"
+          v-if="hasAnyActiveFilter && nodesStore.nodes.length > 0"
           variant="outline"
           size="sm"
           class="rounded-full text-xs"
-          @click="resetEmptyFilter"
+          @click="resetAllFilters"
         >
-          {{ debouncedSearchText.trim() ? '清空搜索' : '查看全部节点' }}
+          重置全部筛选
         </Button>
       </div>
     </section>
@@ -1158,7 +1447,7 @@ onBeforeUnmount(() => {
             class="lnl-ping-dialog-index inline-grid size-[38px] shrink-0 place-items-center rounded-[10px] border font-mono text-[10px] font-semibold leading-none tracking-[0.08em]"
             aria-hidden="true"
           >PING</span>
-          <div class="min-w-0">
+          <div class="min-w-0 flex-1">
             <span class="lnl-ping-dialog-kicker mb-[3px] block font-mono text-[9.5px] font-medium leading-[1.3] tracking-[0.13em]">NETWORK QUALITY / ACTIVE PROBES</span>
             <DialogTitle class="truncate text-base font-semibold sm:text-lg">
               {{ selectedPingNode.name }} 延迟与丢包
@@ -1167,6 +1456,14 @@ onBeforeUnmount(() => {
               查看 {{ selectedPingNode.name }} 各探测线路的延迟与丢包历史趋势
             </DialogDescription>
           </div>
+          <RouterLink
+            :to="{ name: 'instance-detail', params: { id: selectedPingNode.uuid } }"
+            class="ed-ping-detail-link shrink-0"
+            @click="pingDialogOpen = false"
+          >
+            <span>查看详情</span>
+            <Icon icon="tabler:arrow-right" :width="13" :height="13" aria-hidden="true" />
+          </RouterLink>
         </DialogHeader>
         <div class="lnl-ping-dialog-body max-h-[calc(92dvh-64px)] overflow-y-auto p-2 sm:p-3">
           <PingChart :uuid="selectedPingNode.uuid" />
@@ -1472,14 +1769,105 @@ onBeforeUnmount(() => {
 .ed-ink-band {
   padding: 15px 20px;
   border: 1px solid var(--ed-band-border);
-  border-left: 3px solid var(--ed-accent);
   border-radius: 12px;
   background: var(--ed-band-bg);
   color: var(--ed-band-ink);
+  box-shadow: inset 3px 0 0 var(--ed-accent);
 }
 
 .ed-ink-band.is-error {
-  border-left-color: var(--ed-crimson);
+  box-shadow: inset 3px 0 0 var(--ed-crimson);
+}
+
+.ed-ink-retry-btn,
+.ed-ink-detail-link,
+.ed-ping-detail-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--ed-line-strong);
+  border-radius: 999px;
+  background: var(--ed-surface-raised);
+  color: var(--ed-ink);
+  font-size: 11.5px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    color 150ms var(--lnl-ease-out),
+    border-color 150ms var(--lnl-ease-out),
+    background-color 150ms var(--lnl-ease-out),
+    transform 120ms var(--lnl-ease-out);
+}
+
+.ed-ink-retry-btn:focus-visible,
+.ed-ink-detail-link:focus-visible,
+.ed-ping-detail-link:focus-visible,
+.ed-fact-action:focus-visible,
+.ed-online-trigger:focus-visible,
+.ed-filter-pill:focus-visible,
+.ed-filter-chip:focus-visible,
+.ed-filter-reset:focus-visible,
+.ed-card-sort-dir:focus-visible,
+.ed-finance-close-btn:focus-visible {
+  outline: 2px solid var(--ed-accent);
+  outline-offset: 2px;
+}
+
+.ed-ink-retry-btn:active,
+.ed-ink-detail-link:active,
+.ed-ping-detail-link:active {
+  transform: scale(0.96);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ed-ink-retry-btn:hover:not(:disabled),
+  .ed-ink-detail-link:hover,
+  .ed-ping-detail-link:hover {
+    border-color: var(--ed-accent);
+    background: var(--ed-accent-tint);
+    color: var(--ed-accent-text, var(--ed-accent-deep));
+  }
+}
+
+.ed-ink-retry-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.ed-fact-action {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  border-radius: 5px;
+  transition: color 150ms var(--lnl-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ed-fact-action:hover:not(:disabled) {
+    color: var(--ed-accent-text, var(--ed-accent-deep));
+  }
+}
+
+.ed-online-trigger {
+  display: grid;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.ed-online-trigger.is-active small {
+  color: var(--ed-accent-text, var(--ed-accent-deep));
 }
 
 .ed-ink-item {
@@ -1529,6 +1917,7 @@ onBeforeUnmount(() => {
   z-index: 2;
   display: grid;
   gap: 16px;
+  scroll-margin-top: calc(var(--lnl-safe-top, 0px) + 88px);
 }
 
 .ed-toolbar {
@@ -1611,8 +2000,8 @@ onBeforeUnmount(() => {
 .ed-group-indicator {
   position: absolute;
   z-index: 0;
-  top: 3px;
-  bottom: 3px;
+  top: 5px;
+  bottom: 5px;
   left: 0;
   height: auto;
   border: 1px solid color-mix(in srgb, var(--ed-accent) 34%, var(--ed-line-strong));
@@ -1687,6 +2076,32 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
+.ed-finance-trigger-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ed-finance-chevron {
+  transition: transform 200ms var(--lnl-ease-out);
+}
+
+.ed-finance-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.ed-finance-close-btn {
+  display: inline-grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border: 1px solid var(--ed-line);
+  border-radius: 999px;
+  background: var(--ed-surface-soft);
+  color: var(--ed-muted);
+  cursor: pointer;
+}
+
 .ed-finance-popover {
   position: absolute;
   z-index: 30;
@@ -1698,6 +2113,11 @@ onBeforeUnmount(() => {
   border-radius: 12px;
   background: var(--ed-surface-raised);
   box-shadow: var(--ed-ring-card-hover, 0 14px 32px rgba(20, 20, 19, 0.14));
+}
+
+.ed-finance-popover.is-standalone {
+  bottom: auto;
+  top: calc(100% + 8px);
 }
 
 .ed-finance-pop-head {
@@ -1804,6 +2224,30 @@ onBeforeUnmount(() => {
     transform 120ms var(--lnl-ease-out);
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .ed-filter-pill:hover:not(.is-active),
+  .ed-filter-reset:hover {
+    border-color: color-mix(in srgb, var(--ed-accent) 44%, var(--ed-line-strong));
+    color: var(--ed-ink);
+  }
+
+  .ed-filter-chip:hover {
+    border-color: var(--ed-accent);
+  }
+
+  .ed-card-sort-dir:hover {
+    border-color: var(--ed-accent);
+    color: var(--ed-accent-text, var(--ed-accent-deep));
+  }
+}
+
+.ed-filter-pill:active,
+.ed-filter-chip:active,
+.ed-filter-reset:active,
+.ed-card-sort-dir:active {
+  transform: scale(0.96);
+}
+
 .ed-filter-pill.is-active,
 .ed-filter-chip {
   border-color: color-mix(in srgb, var(--ed-accent) 44%, var(--ed-line-strong));
@@ -1821,6 +2265,12 @@ onBeforeUnmount(() => {
   background: transparent;
 }
 
+.ed-card-sort-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .ed-card-sort select {
   height: 28px;
   padding: 0 9px;
@@ -1830,6 +2280,22 @@ onBeforeUnmount(() => {
   color: var(--ed-muted);
   font-size: 11.5px;
   cursor: pointer;
+}
+
+.ed-card-sort-dir {
+  display: inline-grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border: 1px solid var(--ed-line);
+  border-radius: 999px;
+  background: var(--ed-surface-raised);
+  color: var(--ed-muted);
+  cursor: pointer;
+  transition:
+    color 150ms var(--lnl-ease-out),
+    border-color 150ms var(--lnl-ease-out),
+    transform 120ms var(--lnl-ease-out);
 }
 
 .ed-tool-btn {
@@ -2044,16 +2510,25 @@ onBeforeUnmount(() => {
 }
 
 .ed-view-swap-enter-active {
-  transition: opacity 120ms var(--lnl-ease-out);
+  transition:
+    opacity 150ms var(--lnl-ease-out),
+    transform 180ms var(--lnl-ease-out);
 }
 
 .ed-view-swap-leave-active {
-  transition: opacity 130ms var(--lnl-ease-in);
+  transition:
+    opacity 120ms var(--lnl-ease-in),
+    transform 120ms var(--lnl-ease-in);
 }
 
-.ed-view-swap-enter-from,
+.ed-view-swap-enter-from {
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+}
+
 .ed-view-swap-leave-to {
   opacity: 0;
+  transform: translate3d(0, -4px, 0);
 }
 
 .ed-search-clear {
@@ -2159,10 +2634,50 @@ onBeforeUnmount(() => {
 }
 
 .ed-loading-state {
-  padding: 48px 0;
+  display: grid;
+  min-height: 8rem;
+  place-items: center;
+  padding: 28px 0;
+}
+
+.ed-loading-pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--ed-line-strong);
+  border-radius: 12px;
+  background: var(--ed-surface-raised);
   color: var(--ed-muted);
-  text-align: center;
-  font-size: 14px;
+  box-shadow: 0 6px 18px rgba(20, 20, 19, 0.05);
+}
+
+.ed-loading-pill > svg {
+  flex: none;
+  color: var(--ed-accent);
+  animation: ed-loading-spin 900ms linear infinite;
+}
+
+.ed-loading-pill span {
+  display: grid;
+  gap: 2px;
+}
+
+.ed-loading-pill strong {
+  color: var(--ed-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ed-loading-pill small {
+  font: 10px/1.2 var(--font-mono);
+  letter-spacing: 0.04em;
+}
+
+@keyframes ed-loading-spin {
+  to {
+    transform: rotate(1turn);
+  }
 }
 
 .ed-node-card-item.is-initial-rise {
@@ -2231,6 +2746,25 @@ onBeforeUnmount(() => {
   .ed-tool-btn:not(.is-seg) {
     width: 42px;
     height: 42px;
+  }
+
+  .ed-group-btn,
+  .ed-filter-pill,
+  .ed-filter-chip,
+  .ed-filter-reset,
+  .ed-card-sort select,
+  .ed-card-sort-dir,
+  .ed-ink-retry-btn,
+  .ed-ink-detail-link,
+  .ed-ping-detail-link {
+    min-height: 44px;
+    height: auto;
+    padding-inline: 12px;
+  }
+
+  .ed-card-sort-dir {
+    width: 44px;
+    padding-inline: 0;
   }
 }
 

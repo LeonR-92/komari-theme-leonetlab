@@ -1,8 +1,8 @@
 {
   "name": "Komari Observatory",
   "short": "LeoNetLab",
-  "description": "A dual-shell responsive observatory theme for Komari featuring Observatory & Warm Paper Editorial UIs, Google Sans Flex typography, an interactive COBE globe, live GPU and traffic ledger telemetry, adaptive Ping analytics, and site-owned PWA identity",
-  "version": "1.7.1",
+  "description": "Komari 监控主题，内置「观测台」与「暖纸志」两套风格，支持 3D 地球、多卡 GPU / 流量周期与延迟图表。",
+  "version": "1.7.2",
   "author": "LeoNetLab",
   "url": "https://github.com/LeonR-92/komari-theme-leonetlab",
   "preview": "preview.png",

@@ -111,6 +111,11 @@ function updatePeriod(value: unknown) {
   background: transparent;
   color: inherit;
   cursor: pointer;
+  transition: transform 120ms var(--lnl-ease-out);
+}
+
+.lnl-billing-trigger:not(.is-static):active {
+  transform: scale(0.97);
 }
 
 .lnl-billing-trigger.is-card {
@@ -132,7 +137,7 @@ function updatePeriod(value: unknown) {
   grid-column: 2;
   grid-row: 1;
   color: var(--muted-foreground);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .lnl-billing-trigger.is-card > strong {
@@ -167,7 +172,7 @@ function updatePeriod(value: unknown) {
   grid-column: 1;
   grid-row: 1;
   color: var(--muted-foreground);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .lnl-billing-trigger.is-list > strong {
@@ -255,10 +260,18 @@ function updatePeriod(value: unknown) {
   animation: lnl-billing-menu-out 120ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
+.lnl-billing-menu[data-side='top'][data-state='open'] {
+  animation: lnl-billing-menu-in-top 160ms var(--lnl-ease-out);
+}
+
+.lnl-billing-menu[data-side='top'][data-state='closed'] {
+  animation: lnl-billing-menu-out-top 120ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
 .lnl-billing-menu-title {
   padding: 5px 8px 7px;
   color: var(--muted-foreground);
-  font: 600 9px/1.2 var(--font-mono);
+  font: 600 9.5px/1.2 var(--font-mono);
   letter-spacing: 0.1em;
 }
 
@@ -325,6 +338,20 @@ function updatePeriod(value: unknown) {
   to {
     opacity: 0;
     transform: translate3d(0, -3px, 0) scale(0.97);
+  }
+}
+
+@keyframes lnl-billing-menu-in-top {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.97);
+  }
+}
+
+@keyframes lnl-billing-menu-out-top {
+  to {
+    opacity: 0;
+    transform: translate3d(0, 3px, 0) scale(0.97);
   }
 }
 

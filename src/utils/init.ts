@@ -347,6 +347,7 @@ class InitManager {
     catch (error) {
       if (this.destroyed || this.redirectingToAdmin)
         return
+      client.close()
       client.setTransport(false)
       this.nodesStore.setActiveTransport('http')
       console.error('[InitManager] WebSocket connection failed:', error)

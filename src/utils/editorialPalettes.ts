@@ -12,7 +12,7 @@ export const EDITORIAL_THEME_COLORS: Record<EditorialAccent, Record<'light' | 'd
 
 export const EDITORIAL_ACCENT_COLORS: Record<EditorialAccent, Record<'light' | 'dark', { primary: string, secondary: string }>> = {
   terracotta: {
-    light: { primary: '#d46b47', secondary: '#b64f2d' },
+    light: { primary: '#d46b47', secondary: '#a64222' },
     dark: { primary: '#e88c6c', secondary: '#cc6f50' },
   },
   sage: {

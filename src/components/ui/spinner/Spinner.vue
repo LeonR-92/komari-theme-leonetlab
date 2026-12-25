@@ -32,7 +32,7 @@ function toSize(v: number | string) {
       <div
         v-if="show"
         :class="cn(
-          'lnl-spinner-overlay absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-card/60 backdrop-blur-sm',
+          'lnl-spinner-overlay absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 rounded-[inherit] bg-card/60 backdrop-blur-sm',
           props.contentClass,
         )"
       >

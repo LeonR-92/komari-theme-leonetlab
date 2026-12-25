@@ -175,19 +175,22 @@ async function loadWorldGeoJson(): Promise<WorldGeoJson> {
 
   const controller = typeof AbortController === 'function' ? new AbortController() : null
   const timeoutId = controller ? window.setTimeout(() => controller.abort(), 12_000) : null
-  let response: Response
+  let rawGeoJson: unknown
   try {
-    response = await fetch(WORLD_MAP_ASSET_URL, controller ? { signal: controller.signal } : undefined)
+    const response = await fetch(WORLD_MAP_ASSET_URL, controller ? { signal: controller.signal } : undefined)
+    if (!response.ok)
+      throw new Error(`Failed to load world map asset: ${response.status}`)
+    rawGeoJson = await response.json()
   }
   finally {
     if (timeoutId !== null)
       window.clearTimeout(timeoutId)
   }
-  if (!response.ok) {
-    throw new Error(`Failed to load world map asset: ${response.status}`)
-  }
 
-  const worldGeoJson = normalizeWorldGeoJson(await response.json() as WorldGeoJson)
+  if (!isValidWorldGeoJson(rawGeoJson))
+    throw new Error('Invalid world map GeoJSON payload')
+
+  const worldGeoJson = normalizeWorldGeoJson(rawGeoJson)
   writeCachedWorldGeoJson(worldGeoJson)
   return worldGeoJson
 }

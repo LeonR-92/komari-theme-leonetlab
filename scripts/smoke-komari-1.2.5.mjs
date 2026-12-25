@@ -1032,8 +1032,9 @@ const globeRegionInteractionAuditExpression = `new Promise((resolve) => {
 const globeRouteRippleAuditExpression = `new Promise((resolve) => {
   const deadline = Date.now() + 12000;
   const timer = setInterval(() => {
-    const trigger = [...document.querySelectorAll('.node-card[role="link"]')]
-      .find(card => card.textContent?.includes('Tokyo Fixture'));
+    const trigger = [...document.querySelectorAll('.node-card')]
+      .find(card => card.textContent?.includes('Tokyo Fixture'))
+      ?.querySelector('a.lnl-node-title');
     const initialHalo = document.querySelector('#lnl-globe-dashboard-slot .lnl-dashboard-halo');
     if (trigger && initialHalo) {
       clearInterval(timer);

@@ -29,7 +29,7 @@ const { motionReduced } = useMotionPreference()
     <TabsIndicator
       v-if="variant !== 'line'"
       data-slot="tabs-indicator"
-      class="lnl-tabs-indicator pointer-events-none absolute top-1 bottom-1 left-0 z-0 rounded-[calc(var(--lnl-radius-control)-2px)]"
+      class="lnl-tabs-indicator pointer-events-none absolute top-[3px] bottom-[3px] left-0 z-0 rounded-[calc(var(--lnl-radius-control)-2px)]"
       :class="{ 'is-motion-reduced': motionReduced }"
       aria-hidden="true"
     />
@@ -42,8 +42,8 @@ const { motionReduced } = useMotionPreference()
   width: var(--reka-tabs-indicator-size, 0px);
   transform: translate3d(var(--reka-tabs-indicator-position, 0px), 0, 0);
   transition:
-    transform 320ms var(--lnl-ease-spring, cubic-bezier(0.34, 1.32, 0.64, 1)),
-    width 320ms var(--lnl-ease-spring, cubic-bezier(0.34, 1.32, 0.64, 1)),
+    transform 320ms var(--lnl-ease-spring, cubic-bezier(0.3, 1.14, 0.56, 1)),
+    width 240ms var(--lnl-ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
     opacity 160ms var(--lnl-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
   will-change: transform, width;
 }
