@@ -187,6 +187,8 @@ test('keeps compact viewports in a two-column Ping probe grid', async ({ page, b
     await page.getByRole('button', { name: /延迟.+查看 Tokyo Fixture Ping 详情/ }).click()
     const probes = page.locator('.lnl-ping-probe')
     await expect(probes).toHaveCount(3)
+    // Wait for staggered probe entrance transforms to settle before reading row tops.
+    await expect.poll(() => probes.evaluateAll(cards => cards.every(card => card.getAnimations().every(animation => animation.playState === 'finished')))).toBe(true)
 
     const geometry = await page.locator('.lnl-ping-probe-list').evaluate((list) => {
       const cards = [...list.querySelectorAll<HTMLElement>('.lnl-ping-probe')]
