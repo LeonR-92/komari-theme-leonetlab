@@ -473,10 +473,11 @@ function stopHandoffResizeWatch() {
   }
 }
 
-// 飞行壳 transform 过渡真实结束时收尾；只响应飞行壳自身的过渡。
+// 飞行壳 transform 过渡真实结束时收尾；只响应飞行壳自身的过渡，
+// 并忽略取消 lnl-globe-stage-in 入场动画时 Chromium 派发的 0s 过渡结束事件。
 function handleHandoffTransitionEnd(event: TransitionEvent) {
   const target = event.target as HTMLElement | null
-  if (event.propertyName !== 'transform' || target?.id !== 'lnl-globe-flight-shell')
+  if (event.propertyName !== 'transform' || target?.id !== 'lnl-globe-flight-shell' || event.elapsedTime < 0.2)
     return
   handleIntroAfterLeave()
 }
